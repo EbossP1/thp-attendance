@@ -69,6 +69,25 @@ async function hashPass(id,pass){
   return Array.from(new Uint8Array(buf)).map(b=>b.toString(16).padStart(2,'0')).join('');
 }
 function isHashed(p){return p&&p.length===64&&/^[0-9a-f]+$/.test(p);}
+/* ── Password rules (review item 38) ── at least 8 characters, with a letter and a number */
+const PASS_MIN=8;
+function passwordProblem(p){
+  p=String(p||'');
+  if(p.length<PASS_MIN)return 'Use at least '+PASS_MIN+' characters.';
+  if(!/[A-Za-z]/.test(p)||!/[0-9]/.test(p))return 'Use both letters and numbers.';
+  if(/^(password|12345678|thpghana|thp12345)/i.test(p))return 'That password is too easy to guess.';
+  return '';
+}
+/* A random temporary password, e.g. "K7MQ-4XPA" (no 0/O or 1/I to avoid mix-ups) */
+function tempPassword(){
+  const A='ABCDEFGHJKLMNPQRSTUVWXYZ',D='23456789',ALL=A+D;
+  const rnd=n=>{const b=new Uint32Array(n);crypto.getRandomValues(b);return[...b];};
+  let out;
+  do{out=rnd(8).map(x=>ALL[x%ALL.length]).join('');}while(!/[A-Z]/.test(out)||!/[0-9]/.test(out));
+  return out.slice(0,4)+'-'+out.slice(4);
+}
+/* Temporary or default passwords: the person must choose their own at sign-in */
+function isTempPassword(raw){return raw==='1234'||/^[A-Z0-9]{6}$/.test(raw)||/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(raw);}
 
 /* Session stored in localStorage: {id, token, expiresAt}
    Token is validated against the server Sessions sheet */
@@ -80,11 +99,55 @@ function getSession(){
   try{
     const s=JSON.parse(localStorage.getItem('thp_session')||'null');
     if(!s||!s.id||!s.token)return null;
-    if(s.expiresAt&&Date.now()>s.expiresAt){localStorage.removeItem('thp_session');return null;}
+    if(s.expiresAt&&Date.now()>s.expiresAt){localStorage.removeItem('thp_session');clearCachedData();return null;}
     return s;
   }catch(e){return null;}
 }
 function clearSession(){localStorage.removeItem('thp_session');}
+/* Review item 34: staff, attendance and leave data cached in the browser
+   is removed on sign-out (and when a session expires), so the next person
+   on a shared computer cannot read it. */
+const CACHED_DATA_KEYS=['thp_recs','thp_staff','thp_leave','thp_holidays','thp_delegation'];
+function clearCachedData(){CACHED_DATA_KEYS.forEach(k=>{try{localStorage.removeItem(k);}catch(e){}});}
+
+/* ── Trusted clock (review item 30) ──
+   Clock-in and clock-out times used to come from the phone's own clock,
+   so setting the phone back made a late arrival look on time. The web
+   server's clock is read from the Date header of a tiny same-origin
+   request (works on GitHub Pages and Hostinger alike) and used instead.
+   If the server can't be reached the phone time is used, as before. */
+const CLOCK={offsetMs:0,checked:false};
+async function trustedNow(){
+  try{
+    const t0=Date.now();
+    const r=await fetch(location.origin+'/manifest.json?clock='+t0,{method:'HEAD',cache:'no-store'});
+    const t1=Date.now();
+    const d=r.headers.get('Date');
+    const server=d?Date.parse(d):NaN;
+    if(!isNaN(server)){
+      // Date has 1-second precision: aim for the middle of that second
+      CLOCK.offsetMs=Math.round(server+500-(t0+t1)/2);CLOCK.checked=true;
+      return new Date(t1+CLOCK.offsetMs);
+    }
+  }catch(e){}
+  CLOCK.checked=false;CLOCK.offsetMs=0;
+  return new Date();
+}
+const CLOCK_TOLERANCE_MS=5*60000;
+
+/* Item 41: play the sign-in video only where it won't cost staff data */
+(function lazyLoginVideo(){
+  const go=()=>{
+    const v=document.querySelector('.lc-video[data-src]');if(!v)return;
+    const c=navigator.connection||{};
+    const slow=c.saveData||/(^|-)2g|3g/.test(c.effectiveType||'');
+    const small=window.matchMedia('(max-width: 900px)').matches;
+    const still=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if(slow||small||still)return;
+    v.src=v.dataset.src;v.removeAttribute('data-src');v.play().catch(()=>{});
+  };
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go();
+})();
 
 const today=()=>fmtD(new Date().toISOString());
 const todayISO=()=>new Date().toISOString().slice(0,10);
@@ -95,8 +158,54 @@ const sameDay=(dateStr)=>{if(!dateStr)return false;const d=new Date(dateStr);ret
 ═══════════════════════════════════════════════ */
 const AV_COLORS=['#2D3592','#3DBFB8','#F5A623','#22c55e','#ef4444','#818cf8','#06b6d4','#f97316','#a855f7','#ec4899'];
 function avColor(name){ return AV_COLORS[name.charCodeAt(0)%AV_COLORS.length]; }
-function ini(s){ return s.split(' ').map(w=>w[0]).join('').toUpperCase().slice(0,2); }
-function roleLabel(r){const m={'country_leader':'Country Leader','manager':'Manager','staff':'Staff','admin':'Admin'};return m[r]||r||'Staff';}
+function ini(s){ return esc(String(s||'').split(' ').map(w=>w[0]||'').join('').toUpperCase().slice(0,2)); }
+function roleLabel(r){const m={'country_leader':'Country Leader','manager':'Manager','staff':'Staff','admin':'Admin'};return m[r]||esc(r)||'Staff';}
+
+/* ── Safe text (review item 28) ──
+   esc() turns text people typed (names, reasons, notes…) into plain
+   text before it is put into the page, so it can never run as code. */
+function esc(v){
+  if(v===null||v===undefined)return'';
+  return String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+/* Safety net for any spot esc() missed: everything the app writes with
+   innerHTML is checked, and anything the app itself never produces
+   (scripts, frames, javascript: links, onerror/onload-style handlers,
+   handlers that don't call the app) is removed before it reaches the page. */
+(function(){
+  const desc=Object.getOwnPropertyDescriptor(Element.prototype,'innerHTML');
+  if(!desc||!desc.set||window.__thpSafeHTML)return;
+  window.__thpSafeHTML=true;
+  const BAD_TAGS=/^(script|iframe|frame|frameset|object|embed|base|meta|link|form|svg|math|template|style|noscript)$/i;
+  const OK_EVENTS=/^on(click|change|input|keydown)$/i;
+  const OK_CALL=/^\s*(return\s+)?(APP\.|SYNC\.|window\.(print|close)\b|this\.|showPanel\(|closeModal\(|toggleSB\(|toggleNavGroup\(|togglePass\(|closeAllSB\(|\$\(|if\s*\()/;
+  const BAD_CALL=/fetch\s*\(|XMLHttpRequest|eval\s*\(|Function\s*\(|import\s*\(|document\.cookie|localStorage|sessionStorage|location\s*=|\.src\s*=|atob\s*\(|setTimeout\s*\(\s*['"`]|innerHTML/;
+  const URL_ATTR=/^(href|src|action|formaction|xlink:href|poster|data)$/i;
+  function clean(root){
+    const all=root.querySelectorAll('*');
+    for(const el of all){
+      if(BAD_TAGS.test(el.tagName)){el.remove();continue;}
+      for(const a of [...el.attributes]){
+        const n=a.name,v=a.value;
+        if(/^on/i.test(n)){
+          if(!OK_EVENTS.test(n)||!OK_CALL.test(v)||BAD_CALL.test(v))el.removeAttribute(n);
+        }else if(URL_ATTR.test(n)&&/^\s*(javascript|vbscript|data:text\/html)/i.test(v.replace(/[\u0000-\u001f\s]+/g,''))){
+          el.removeAttribute(n);
+        }else if(n==='srcdoc'){el.removeAttribute(n);}
+      }
+    }
+  }
+  Object.defineProperty(Element.prototype,'innerHTML',{
+    configurable:true,enumerable:desc.enumerable,get:desc.get,
+    set(html){
+      const s=html==null?'':String(html);
+      if(s.indexOf('<')===-1||this instanceof HTMLScriptElement||this instanceof HTMLStyleElement){desc.set.call(this,s);return;}
+      const t=document.createElement('template');desc.set.call(t,s);
+      clean(t.content);
+      this.replaceChildren(t.content);
+    }
+  });
+})();
 
 function toast(msg,type='ok'){
   const el=document.createElement('div'); el.className='toast '+type;
@@ -168,7 +277,20 @@ function _hideEmptyNavGroups(){
     g.classList.toggle('empty',vis.length===0);
   });
 }
+/* Item 35: a screen someone no longer has access to cannot be opened */
+function _leaveGatedPanel(id){
+  const home=$('m-dash')&&document.getElementById('sb-mgr')?.offsetParent!==null?['m-dash','sb-mgr']:['p-clock','sb-staff'];
+  try{showPanel(home[0],home[1],null);}catch(e){}
+}
 function showPanel(id,sbId,e){
+  if(typeof APP!=='undefined'&&APP&&APP.user&&APP._panelPriv){
+    const k=APP._panelPriv(id);
+    if(k&&!APP.can(k)){
+      toast('You no longer have access to that screen.','err');
+      _leaveGatedPanel(id);
+      throw new Error('No access to '+id);   // stops the rest of the menu click
+    }
+  }
   _syncNavForWidth();
   if(window.innerWidth<=768)setTimeout(closeAllSB,80);
   $(sbId).nextElementSibling.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
@@ -188,6 +310,55 @@ function closeAllSB(){
   const bd=$('sb-backdrop');if(bd)bd.classList.remove('on');
 }
 function closeModal(id){$(id).classList.remove('open');}
+
+/* ── In-app dialogs (review item 42) ──
+   Styled replacements for the browser's grey alert/confirm/prompt boxes.
+   askConfirm(title, text, okLabel, {danger, typeToConfirm}) → Promise<boolean>
+   askText(title, text, {placeholder, okLabel, required})     → Promise<string|null>
+   showInfoBox(title, html)                                   → Promise<void> */
+function _dlg({title,html,input,okLabel,cancelLabel,danger,typeWord,placeholder,required}){
+  return new Promise(res=>{
+    const ov=document.createElement('div');ov.className='overlay open dlg-overlay';
+    ov.setAttribute('role','dialog');ov.setAttribute('aria-modal','true');
+    const tid='dlg-t-'+Date.now();ov.setAttribute('aria-labelledby',tid);
+    const needInput=input||typeWord;
+    ov.innerHTML='<div class="modal dlg"><h3 id="'+tid+'"></h3><div class="dlg-body"></div>'
+      +(needInput?'<input class="fi dlg-in" autocomplete="off">':'')
+      +'<div class="dlg-err" role="alert"></div>'
+      +'<div class="modal-foot">'+(cancelLabel===false?'':'<button type="button" class="btn-cancel dlg-no"></button>')
+      +'<button type="button" class="btn-add dlg-yes" style="margin:0"></button></div></div>';
+    ov.querySelector('h3').textContent=title||'';
+    const body=ov.querySelector('.dlg-body');
+    if(html!==undefined)body.innerHTML=html;
+    const inp=ov.querySelector('.dlg-in');
+    if(inp){inp.placeholder=typeWord?('Type '+typeWord+' to confirm'):(placeholder||'');}
+    const yes=ov.querySelector('.dlg-yes'),no=ov.querySelector('.dlg-no'),err=ov.querySelector('.dlg-err');
+    yes.textContent=okLabel||'OK';if(danger)yes.classList.add('dlg-danger');
+    if(no)no.textContent=cancelLabel||'Cancel';
+    const prev=document.activeElement;
+    const done=v=>{ov.classList.remove('open');setTimeout(()=>ov.remove(),220);document.removeEventListener('keydown',key,true);try{prev&&prev.focus&&prev.focus();}catch(e){}res(v);};
+    const ok=()=>{
+      if(typeWord){if((inp.value||'').trim().toUpperCase()!==typeWord){err.textContent='Type '+typeWord+' exactly to confirm.';inp.focus();return;}return done(true);}
+      if(input){const v=(inp.value||'').trim();if(required&&!v){err.textContent='Please fill this in.';inp.focus();return;}return done(v);}
+      done(true);
+    };
+    const cancel=()=>done(input?null:false);
+    const key=e=>{if(e.key==='Escape'&&cancelLabel!==false){e.preventDefault();cancel();}else if(e.key==='Enter'&&(e.target===inp||e.target===yes)){e.preventDefault();ok();}
+      else if(e.key==='Tab'){const f=[...ov.querySelectorAll('button,input')];const i=f.indexOf(document.activeElement);
+        if(e.shiftKey&&i<=0){e.preventDefault();f[f.length-1].focus();}else if(!e.shiftKey&&i===f.length-1){e.preventDefault();f[0].focus();}}};
+    yes.addEventListener('click',ok);if(no)no.addEventListener('click',cancel);
+    document.addEventListener('keydown',key,true);
+    document.body.appendChild(ov);
+    setTimeout(()=>(inp||yes).focus(),60);
+  });
+}
+function askConfirm(title,text,okLabel,opts={}){
+  return _dlg({title,html:'<p>'+esc(text||'').replace(/\n/g,'<br>')+'</p>',okLabel:okLabel||'OK',danger:opts.danger,typeWord:opts.typeToConfirm});
+}
+function askText(title,text,opts={}){
+  return _dlg({title,html:text?'<p>'+esc(text).replace(/\n/g,'<br>')+'</p>':'',input:true,okLabel:opts.okLabel||'OK',placeholder:opts.placeholder,required:opts.required});
+}
+function showInfoBox(title,html){return _dlg({title,html,okLabel:'Done',cancelLabel:false});}
 function selectLeaveType(el){APP.selectLeave(el);}
 
 /* ── THEME — light only ── */
@@ -195,6 +366,18 @@ function toggleTheme(){ /* dark mode retired; kept so old handlers do not error 
 (function initTheme(){
   document.documentElement.setAttribute('data-theme','light');
   try{localStorage.removeItem('thp_theme');}catch(e){}
+})();
+
+/* ── F8: larger text and stronger contrast, saved on this device ── */
+function setBigText(on){
+  document.documentElement.classList.toggle('big-text',!!on);
+  try{if(on)localStorage.setItem('thp_big_text','1');else localStorage.removeItem('thp_big_text');}catch(e){}
+  document.querySelectorAll('.pref-big-text').forEach(c=>c.checked=!!on);
+}
+(function initBigText(){
+  let on=false;try{on=localStorage.getItem('thp_big_text')==='1';}catch(e){}
+  if(on)document.documentElement.classList.add('big-text');
+  document.addEventListener('DOMContentLoaded',()=>document.querySelectorAll('.pref-big-text').forEach(c=>c.checked=on));
 })();
 
 /* ── LOADING OVERLAY ── */
@@ -965,8 +1148,25 @@ class App{
   _qrParam(){
     /* The QR landing page was retired (it let anyone clock in for anyone).
        A ?staff= link now simply opens the normal sign-in page. */
-    if(new URLSearchParams(window.location.search).has('staff'))
+    const q=new URLSearchParams(window.location.search);
+    /* F1: a "Review this request" link in a leave email (?leave=<id>) is kept
+       until the person is signed in, then opens that request directly. */
+    if(q.has('leave')){try{sessionStorage.setItem('thp_open_leave',q.get('leave'));}catch(e){}}
+    if(q.has('staff')||q.has('leave'))
       history.replaceState(null,'',window.location.pathname);
+  }
+  _openLeaveFromLink(){
+    let id='';try{id=sessionStorage.getItem('thp_open_leave')||'';}catch(e){}
+    if(!id||!this.user)return;
+    try{sessionStorage.removeItem('thp_open_leave');}catch(e){}
+    setTimeout(()=>{
+      const lv=this.leave.find(l=>String(l.id)===String(id));
+      if(!lv)return toast('That leave request was not found. It may have been withdrawn.','info');
+      const stage=this._leaveStageFor(lv,this.user.id);
+      if(!stage)return toast(lv.status==='Pending'?'That request is not waiting for you.':'That request has already been '+esc(String(lv.status).toLowerCase())+'.','info');
+      try{showPanel('m-leave','sb-mgr',null);}catch(e){}
+      this.renderMgrLeave();this.openLeaveModal(lv.id);
+    },700);
   }
 
   /* ── QR clock ── */
@@ -992,7 +1192,7 @@ class App{
     const r=await API.updateRecord(rec);
     if(r&&r.success){
       this._cacheR();
-      $('qr-msg').innerHTML='<span style="color:var(--teal)">✅ Clocked out — '+fx(hrs)+' hrs</span>';
+      $('qr-msg').innerHTML='<span style="color:var(--teal-ink)">✅ Clocked out — '+fx(hrs)+' hrs</span>';
     }
   }
 
@@ -1060,6 +1260,7 @@ class App{
       this.leave=data.leave||[];
       this.holidays=data.holidays||[];
       this._cacheH();
+      this._useSettings(data.settings);
     }
 
     const loT=$('lo-text');if(loT)loT.textContent='Setting up your dashboard…';
@@ -1081,6 +1282,7 @@ class App{
         hideLoader();
       },100);
       API.updateChips();
+      setTimeout(()=>this._askAdminOperator(),600);
       return toast('Welcome, Administrator! 👋');
     }
 
@@ -1099,7 +1301,7 @@ class App{
         this._checkDefaultPass('mgr');this._renderProfileForm('m-');this._renderMgrLeaveBal();
         if(id===COUNTRY_LEADER_ID){const dn=$('nav-mgr-deleg');if(dn)dn.classList.remove('cl-only-tab');const dm=$('mob-mgr-deleg');if(dm)dm.classList.remove('cl-only-tab');}
         this._applyPrivileges(id);this._checkContractReminders();
-        this._startAutoClockOut();this._checkClockInReminder();
+        this._startAutoClockOut();this._checkClockInReminder();this._openLeaveFromLink();
         if(isDefault||isTempPass){setTimeout(()=>showPanel('m-chpw','sb-mgr',null),400);if(isTempPass)setTimeout(()=>toast('🔐 You logged in with a temporary password. Please set a new one now.','info'),1500);}
         hideLoader();
       },100);
@@ -1115,7 +1317,7 @@ class App{
         this._applyPrivileges(id);
         if($('unit-display'))$('unit-display').textContent=this.user.unit;
         this._filterLeaveByGender();this._checkDefaultPass('');this._renderProfileForm('');
-        this._startAutoClockOut();this._checkClockInReminder();
+        this._startAutoClockOut();this._checkClockInReminder();this._openLeaveFromLink();
         if(isDefault||isTempPass){setTimeout(()=>showPanel('p-chpw','sb-staff',null),400);setTimeout(()=>toast(isTempPass?'🔐 You logged in with a temporary password. Please set a new one now.':'⚠️ Please change your default password.','info'),1500);}
         hideLoader();
       },100);
@@ -1151,7 +1353,7 @@ class App{
     // Show loading state
     const btn=$('forgot-panel')?.querySelector('.lc-btn');
     if(btn){btn.classList.add('loading');btn.querySelector('span').textContent='Sending…';}
-    if(msg)msg.innerHTML='<span style="color:var(--teal)">⏳ Looking up your account…</span>';
+    if(msg)msg.innerHTML='<span style="color:var(--teal-ink)">⏳ Looking up your account…</span>';
 
     const result=await API.resetPassword(id);
 
@@ -1162,7 +1364,7 @@ class App{
       return;
     }
 
-    if(msg)msg.innerHTML=`<span style="color:var(--green)">✓ Temporary password sent to <strong>${result.email}</strong>.<br>Check your inbox (and spam folder), then come back and sign in.</span>`;
+    if(msg)msg.innerHTML=`<span style="color:var(--green)">✓ Temporary password sent to <strong>${esc(result.email)}</strong>.<br>Check your inbox (and spam folder), then come back and sign in.</span>`;
     // Clear input and disable button briefly
     if($('forgot-id'))$('forgot-id').value='';
     if(btn){btn.disabled=true;setTimeout(()=>{btn.disabled=false;},10000);}
@@ -1178,7 +1380,7 @@ class App{
     if(np.length<4){msg.innerHTML='<span style="color:var(--red)">Min 4 characters.</span>';return;}
     if(np!==conf){msg.innerHTML='<span style="color:var(--red)">Passwords don\'t match.</span>';return;}
     if(np===old){msg.innerHTML='<span style="color:var(--red)">Must be different.</span>';return;}
-    msg.innerHTML='<span style="color:var(--teal)">⏳ Saving…</span>';
+    msg.innerHTML='<span style="color:var(--teal-ink)">⏳ Saving…</span>';
     const r=await API.changePassword(ADMIN_ID,[old,await hashPass(ADMIN_ID,old)],await hashPass(ADMIN_ID,np));
     if(r&&r.success){
       msg.innerHTML='<span style="color:var(--green)">✓ Admin password updated.</span>';
@@ -1191,13 +1393,13 @@ class App{
 
   /* ── Logout — invalidate server session ── */
   async logout(){
-    if(!confirm('Sign out?'))return;
+    if(!(await askConfirm('Sign out?','You can sign in again at any time.','Sign out')))return;
     const session=getSession();
     if(session) await API.logout(session.id, session.token);
-    clearSession();
-    this.user=null;
-    const loginEl=$('login-view');if(loginEl)loginEl.style.display='';
-    showView('login-view');
+    clearSession();clearCachedData();
+    this.user=null;this.records=[];this.staff={};this.leave=[];
+    // A fresh page load wipes anything else held in memory
+    location.reload();
   }
 
   _sessCheck(){
@@ -1220,10 +1422,11 @@ class App{
   }
 
   async clockIn(){
-    const now=new Date();
     const p=this._pfx();
     const ciBtn=$(p+'btn-ci');
     if(ciBtn)ciBtn.disabled=true; // Prevent double-tap
+    const now=await trustedNow();
+    this._noteClockGap('clock-in');
     const _bail=(msg,type)=>{if(ciBtn)ciBtn.disabled=false;return toast(msg,type||'err');};
     const workMode=$(p+'work-mode')?.value||'Office';
 
@@ -1234,10 +1437,21 @@ class App{
       return toast('Fill in your trip dates below and register.','info');
     }
 
-    if(isWeekend(now))return _bail('Not allowed on weekends.');
-    if(isHoliday(now)){const hName=getHolidayName(now);return _bail(`Today is a public holiday${hName?' — '+hName:''}.`,'info');}
+    /* F4: on weekends and public holidays only field work can be recorded,
+       with a reason, and the supervisor confirms it in Team Records. */
+    let offDayNote='';
+    if(isWeekend(now)||isHoliday(now)){
+      const what=isWeekend(now)?'weekend':'public holiday';
+      if(workMode!=='Field'){
+        const hName=isHoliday(now)?getHolidayName(now):'';
+        return _bail(`Today is a ${what}${hName?' — '+hName:''}. If you are working in the field, choose "Field" and clock in again.`,'info');
+      }
+      const why=await askText('Field work on a '+what,'Where are you working and why? Your supervisor will be asked to confirm this day.',{okLabel:'Clock in',required:true,placeholder:'e.g. Community meeting in Atebubu'});
+      if(!why)return _bail('Not clocked in.','info');
+      offDayNote=why;
+    }
     if(this.records.find(r=>r.id===this.user.id&&!r.out))return _bail('Already clocked in');
-    const todayStr=todayISO();
+    const todayStr=now.toISOString().slice(0,10);
     const alreadyToday=this.records.find(r=>r.id===this.user.id&&((r.date||r.in||'').slice(0,10)===todayStr||(r.in&&new Date(r.in).toISOString().slice(0,10)===todayStr)));
     if(alreadyToday)return _bail('Already clocked in today.');
     // Double-check server for duplicates (handles multi-tab / stale cache)
@@ -1247,11 +1461,13 @@ class App{
     if(onLeave)return _bail(`On approved ${onLeave.type} today.`,'info');
 
     const unit=(this.user.unit||'').trim();
-    const rec={date:fmtD(now.toISOString()),id:this.user.id,name:this.user.name,unit,in:now.toISOString(),out:null,hours:null,status:'Active',work_mode:workMode};
+    const rec={date:fmtD(now.toISOString()),id:this.user.id,name:this.user.name,unit,in:now.toISOString(),out:null,hours:null,status:'Active',
+      work_mode:offDayNote?'Field · '+(isWeekend(now)?'weekend':'holiday')+' · to confirm':workMode};
 
     /* SERVER FIRST */
     const result=await API.saveRecord(rec);
     if(!result||!result.success){if(ciBtn)ciBtn.disabled=false;toast('Server error — try again','err');return;}
+    if(offDayNote)this.audit('Field work on a day off','Attendance',this.user.name,fmtD(now.toISOString())+': '+offDayNote);
 
     this.records.push(rec);this._cacheR();
     $(p+'btn-ci').disabled=true;$(p+'btn-co').disabled=false;this._sess(true);this._stats();
@@ -1296,30 +1512,38 @@ class App{
     $(p+'work-mode').value='Office';
     toast(`✈️ Work trip registered! ${added} day(s) auto-marked as present.`);
   }
-  clockOut(){
+  async clockOut(){
     const rec=this.records.find(r=>r.id===this.user.id&&!r.out);if(!rec)return;
-    const hrs=(new Date()-new Date(rec.in))/3600000;
+    const hrs=((await trustedNow())-new Date(rec.in))/3600000;
     const p=this._pfx();
     if(hrs<this.HOURS)$(p+'early-panel').style.display='block';else this._fin(rec,hrs,'Completed');
   }
   toggleOther(sel){const p=this._pfx();$(p+'other-reason').style.display=sel.value==='Other'?'block':'none';}
-  confirmExit(){
+  async confirmExit(){
     const p=this._pfx();
     const reason=$(p+'exit-reason').value;if(!reason)return toast('Select a reason','err');
     const rec=this.records.find(r=>r.id===this.user.id&&!r.out);if(!rec)return;
-    const hrs=(new Date()-new Date(rec.in))/3600000;
+    const hrs=((await trustedNow())-new Date(rec.in))/3600000;
     this._fin(rec,hrs,'Early Exit ('+($(p+'exit-reason').value==='Other'?($(p+'other-reason').value||'Other'):reason)+')');
     $(p+'early-panel').style.display='none';$(p+'exit-reason').value='';$(p+'other-reason').style.display='none';
   }
   async _fin(rec,hrs,status){
     const p=this._pfx();
-    rec.out=new Date().toISOString();rec.hours=fx(hrs);rec.status=status;
+    const outAt=await trustedNow();this._noteClockGap('clock-out');
+    rec.out=outAt.toISOString();rec.hours=fx(Math.max(0,(outAt-new Date(rec.in))/3600000));rec.status=status;
     /* SERVER FIRST */
     await API.updateRecord(rec);
     this._cacheR();$(p+'btn-co').disabled=true;
     this._sess(false);this._stats();
     if(isManagerRole(this.user.role))this.renderMgrReport();else this.renderStaffLogs();
     toast(status.includes('Early')?'Early exit recorded.':'Shift complete — '+fx(hrs)+' hrs');
+  }
+  /* Record in the audit trail when a phone's clock is far off the server's */
+  _noteClockGap(what){
+    if(!CLOCK.checked||Math.abs(CLOCK.offsetMs)<CLOCK_TOLERANCE_MS)return;
+    const mins=Math.round(CLOCK.offsetMs/60000);
+    this.audit('Phone clock differs from server','Attendance',this.user?.name||'',
+      what+': phone clock is '+Math.abs(mins)+' min '+(mins>0?'behind':'ahead of')+' the server. Server time was used.');
   }
   _sess(on){
     const p=this._pfx();
@@ -1339,8 +1563,9 @@ class App{
   }
 
   /* ── Staff logs ── */
-  _wmBadge(r){return r.work_mode&&r.work_mode!=='Office'?`<span style="font-size:.66rem;display:inline-block;padding:1px 5px;border-radius:4px;background:rgba(61,191,184,.15);color:var(--teal);margin-left:3px">${r.work_mode}</span>`:'';}
+  _wmBadge(r){return r.work_mode&&r.work_mode!=='Office'?`<span style="font-size:.72rem;display:inline-block;padding:1px 5px;border-radius:4px;background:rgba(61,191,184,.15);color:var(--teal-ink);margin-left:3px">${esc(r.work_mode)}</span>`:'';}
   renderStaffLogs(){
+    this.renderMyCorrections('st-');
     const mv=$('st-mth')?.value;
     let recs=this.records.filter(r=>r.id===this.user.id);
     if(mv){const[y,m]=mv.split('-').map(Number);recs=recs.filter(r=>{const d=new Date(r.in);return d.getFullYear()===y&&d.getMonth()===m-1;});}
@@ -1350,7 +1575,7 @@ class App{
     this._updateSortHeaders('st-table',this._sort.st);
     const body=$('st-logs');
     if(!recs.length){body.innerHTML='<tr><td colspan="6"><div class="empty"><div class="empty-ico">📭</div>No records found</div></td></tr>';return;}
-    body.innerHTML=recs.map(r=>`<tr><td>${fmtD(r.date||r.in)}</td><td>${r.unit}${this._wmBadge(r)}</td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'<span style="color:var(--teal)">Active</span>'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td></tr>`).join('');
+    body.innerHTML=recs.map(r=>`<tr><td>${fmtD(r.date||r.in)}</td><td>${esc(r.unit)}${this._wmBadge(r)}</td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'<span style="color:var(--teal-ink)">Active</span>'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td></tr>`).join('');
   }
   setStFilter(key,val,el){
     this._stFilter[key]=val;
@@ -1361,6 +1586,7 @@ class App{
 
   /* ── Manager My Logs (personal attendance) ── */
   renderMgrMyLogs(){
+    this.renderMyCorrections('m-');
     const mv=$('mgr-my-mth')?.value;
     let recs=this.records.filter(r=>r.id===this.user.id);
     if(mv){const[y,m]=mv.split('-').map(Number);recs=recs.filter(r=>{const d=new Date(r.date||r.in);return d.getFullYear()===y&&d.getMonth()===m-1;});}
@@ -1368,7 +1594,7 @@ class App{
     const cnt=$('mgr-my-count');if(cnt)cnt.textContent=recs.length;
     const body=$('mgr-my-logs-body');if(!body)return;
     if(!recs.length){body.innerHTML='<tr><td colspan="6"><div class="empty"><div class="empty-ico">📭</div>No records found</div></td></tr>';return;}
-    body.innerHTML=recs.map(r=>`<tr><td>${fmtD(r.date||r.in)}</td><td>${r.unit}${this._wmBadge(r)}</td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'<span style="color:var(--teal)">Active</span>'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td></tr>`).join('');
+    body.innerHTML=recs.map(r=>`<tr><td>${fmtD(r.date||r.in)}</td><td>${esc(r.unit)}${this._wmBadge(r)}</td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'<span style="color:var(--teal-ink)">Active</span>'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td></tr>`).join('');
   }
 
   /* ── Leave balances ── */
@@ -1407,7 +1633,7 @@ class App{
         .filter(([id,s])=>SUPERVISOR_ROLES.includes(s.role)&&id!==uid&&id!==COUNTRY_LEADER_ID)
         .sort((a,b)=>a[1].name.localeCompare(b[1].name));
       supSel.innerHTML='<option value="">— Select supervisor —</option>'+
-        managers.map(([id,s])=>`<option value="${id}">${s.name} (${s.unit})</option>`).join('');
+        managers.map(([id,s])=>`<option value="${id}">${esc(s.name)} (${esc(s.unit)})</option>`).join('');
       const agathaName=this.staff[COUNTRY_LEADER_ID]?.name||'Agatha Quayson';
       finalSel.innerHTML=`<option value="${COUNTRY_LEADER_ID}">${agathaName} — Country Leader</option>`;
       finalSel.value=COUNTRY_LEADER_ID;finalSel.disabled=true;
@@ -1420,7 +1646,7 @@ class App{
     if(supId){
       const supName=this.staff[supId]?.name||supId;
       const finalName=this.staff[COUNTRY_LEADER_ID]?.name||'Agatha Quayson';
-      path.textContent=`${supName} → ${finalName} (Country Leader)`;
+      path.textContent=`${esc(supName)} → ${esc(finalName)} (Country Leader)`;
       info.style.display='block';
     } else {info.style.display='none';}
   }
@@ -1436,11 +1662,7 @@ class App{
       const mb=$(mobileId);if(mb){mb.textContent=n;mb.classList.toggle('show',show);}
     };
     if(isManagerRole(role)){
-      const uid=this.user.id;
-      const isFinalApprover=uid===COUNTRY_LEADER_ID||this._isActiveDelegate(uid);
-      const pending=isFinalApprover
-        ? this.leave.filter(l=>(l.finalApproverId===COUNTRY_LEADER_ID||l.finalApproverId===uid)&&(l.finalApproverStatus==='Pending'||l.hrStatus==='Pending')&&(l.supervisorStatus==='Approved'||l.supervisorStatus==='N/A')).length
-        : this.leave.filter(l=>l.supervisorId===uid&&l.supervisorStatus==='Pending').length;
+      const pending=this._myLeaveQueue().length;
       setBadge('badge-mgr-leave','mob-badge-mgr-leave',pending);
     }
     if(role==='staff'){
@@ -1494,19 +1716,16 @@ class App{
       const fa=l.finalApproverStatus||l.hrStatus||'Pending';
       const faName=this.staff[l.finalApproverId]?.name||'Final Approver';
       const faLabel=fa==='Approved'?'✓ Approved':fa==='Rejected'?'✗ Rejected':fa==='Waiting'?'⏳ Awaiting supervisor':'⏳ Pending';
-      const faBdg=`<span class="stage-badge ${fa==='Approved'?'stage-ok':fa==='Rejected'?'stage-rej':'stage-pend'}"><div style="font-size:.68rem;opacity:.7">${faName}</div>${faLabel}</span>`;
+      const faBdg=`<span class="stage-badge ${fa==='Approved'?'stage-ok':fa==='Rejected'?'stage-rej':'stage-pend'}"><div style="font-size:.72rem;opacity:.7">${esc(faName)}</div>${faLabel}</span>`;
       const note=l.finalApproverNote||l.supervisorNote||'—';
-      return`<tr><td>${l.type}</td><td>${fmtISO(l.startDate)}</td><td>${fmtISO(l.endDate)}</td><td>${l.days}</td><td>${faBdg}</td><td style="font-size:.74rem">${note}</td></tr>`;
+      return`<tr><td>${esc(l.type)}</td><td>${fmtISO(l.startDate)}</td><td>${fmtISO(l.endDate)}</td><td>${l.days}</td><td>${faBdg}</td><td style="font-size:.74rem">${esc(note)}</td></tr>`;
     }).join(''):'<tr><td colspan="6"><div class="empty"><div class="empty-ico">🌴</div>No leave requests</div></td></tr>';
   }
 
   _toggleMgrReports(uid){
-    const REPORT_MANAGERS=['THPG/05/2025','THPG/03/2008'];
-    const show=REPORT_MANAGERS.includes(uid);
-    const sidebar=$('nav-mgr-report'),mobile=$('mob-mgr-report');
-    if(sidebar)sidebar.style.display=show?'':'none';
-    if(mobile)mobile.style.display=show?'':'none';
+    /* Reports is now a privilege (review item 32): shown or hidden by _applyPrivileges */
   }
+
   _setLeaveTabLabel(uid){
     const isAgatha=uid===COUNTRY_LEADER_ID;
     const sideText=$('nav-mgr-leave-text'),mobText=$('mob-mgr-leave-text');
@@ -1540,14 +1759,28 @@ class App{
     const tr=todayRecs.slice().reverse();
     const leaveRows=onLeaveToday.map(([id,s])=>{
       const lv=leaveOnDate(this.leave,id,todayISOStr);
-      return`<tr style="opacity:.8"><td><strong>${s.name}</strong></td><td>${s.unit}</td><td colspan="3" style="color:var(--text2);font-style:italic">On leave</td><td><span class="badge" style="background:rgba(99,102,241,.15);color:#4338ca">🌴 ${lv.type}</span></td></tr>`;
+      return`<tr style="opacity:.8"><td><strong>${esc(s.name)}</strong></td><td>${esc(s.unit)}</td><td colspan="3" style="color:var(--text2);font-style:italic">On leave</td><td><span class="badge" style="background:rgba(99,102,241,.15);color:#4338ca">🌴 ${esc(lv.type)}</span></td></tr>`;
     }).join('');
     if(!tr.length&&!leaveRows){body.innerHTML='<tr><td colspan="6"><div class="empty"><div class="empty-ico">📭</div>No attendance today</div></td></tr>';return;}
-    body.innerHTML=tr.map(r=>`<tr><td><strong>${r.name}</strong></td><td>${r.unit}</td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'<span style="color:var(--teal)">Active</span>'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td></tr>`).join('')+leaveRows;
+    body.innerHTML=tr.map(r=>`<tr><td><strong>${esc(r.name)}</strong></td><td>${esc(r.unit)}</td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'<span style="color:var(--teal-ink)">Active</span>'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td></tr>`).join('')+leaveRows;
   }
+  /* Review item 33: the people in this manager's reporting line (direct and indirect) */
+  _myTeamIds(){
+    const uid=this.user?.id;const team=new Set();if(!uid)return team;
+    let frontier=[uid];
+    for(let depth=0;depth<8&&frontier.length;depth++){
+      const next=[];
+      Object.entries(this.staff).forEach(([i,s])=>{if(s&&frontier.includes(s.supervisor)&&!team.has(i)&&i!==uid){team.add(i);next.push(i);}});
+      frontier=next;
+    }
+    return team;
+  }
+  _seesAllStaff(){return this.user?.role==='admin'||this.user?.id===COUNTRY_LEADER_ID||this.can('hr');}
   renderMgrRecs(){
     const mv=$('mgr-mth')?.value,srch=($('mgr-srch')?.value||'').toLowerCase();
     let recs=this.records.slice();
+    if(!this._seesAllStaff()){const team=this._myTeamIds();recs=recs.filter(r=>team.has(r.id));}
+    this.renderTeamCorrections();
     if(mv){const[y,m]=mv.split('-').map(Number);recs=recs.filter(r=>{const d=new Date(r.in);return d.getFullYear()===y&&d.getMonth()===m-1;});}
     if(srch)recs=recs.filter(r=>r.name.toLowerCase().includes(srch));
     if(this._mgrFilter.status)recs=recs.filter(r=>r.status&&r.status.includes(this._mgrFilter.status));
@@ -1556,7 +1789,119 @@ class App{
     this._updateSortHeaders('mgr-table',this._sort.mgr);
     const body=$('mgr-recs-body');
     if(!recs.length){body.innerHTML='<tr><td colspan="6"><div class="empty"><div class="empty-ico">📭</div>No records</div></td></tr>';return;}
-    body.innerHTML=recs.map(r=>`<tr><td>${fmtD(r.date||r.in)}</td><td><strong>${r.name}</strong></td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'<span style="color:var(--teal)">Active</span>'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td></tr>`).join('');
+    const uid=this.user.id;
+    body.innerHTML=recs.map(r=>{
+      const toConfirm=/to confirm/.test(r.work_mode||'')&&(this.staff[r.id]?.supervisor===uid||this._seesAllStaff());
+      return `<tr><td>${fmtD(r.date||r.in)}</td><td><strong>${esc(r.name)}</strong>${this._wmBadge(r)}${toConfirm?` <button class="bsm bsm-teal" onclick="APP.confirmFieldDay('${esc(r.id)}','${esc(r.in)}')">✓ Confirm</button>`:''}</td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'<span style="color:var(--teal-ink)">Active</span>'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td></tr>`;}).join('');
+  }
+  /* ═══ F2: clock-in correction requests ═══
+     Needs the attendance_corrections table from sql/2026-12-review.sql. */
+  _corrSupervisor(uid){
+    const st=this.staff[uid]||{};
+    if(uid===COUNTRY_LEADER_ID)return COUNTRY_LEADER_ID;
+    return st.supervisor&&this.staff[st.supervisor]?st.supervisor:COUNTRY_LEADER_ID;
+  }
+  _recOnDay(uid,day){return this.records.find(r=>r.id===uid&&String(r.in||'').slice(0,10)===day);}
+  openCorrection(){
+    const d=new Date();d.setDate(d.getDate()-(d.getDay()===1?3:1));
+    $('corr-date').value=d.toISOString().slice(0,10);$('corr-date').max=new Date().toISOString().slice(0,10);
+    $('corr-kind').value='Missed clock-out';$('corr-reason').value='';$('corr-msg').textContent='';
+    this._corrDayChanged();$('corr-modal').classList.add('open');
+  }
+  _corrDayChanged(){
+    const day=$('corr-date').value,rec=this._recOnDay(this.user.id,day);
+    const hm=iso=>{const d=new Date(iso);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');};
+    $('corr-existing').textContent=rec?('On record: in '+fmtT(rec.in)+(rec.out?', out '+fmtT(rec.out):', no clock-out')):'Nothing on record for this day.';
+    $('corr-in').value=rec?hm(rec.in):'08:00';
+    $('corr-out').value=rec&&rec.out?hm(rec.out):'17:00';
+    if(!rec&&$('corr-kind').value==='Missed clock-out')$('corr-kind').value='Missed clock-in';
+  }
+  async submitCorrection(){
+    const msg=$('corr-msg');const day=$('corr-date').value,kind=$('corr-kind').value;
+    const tin=$('corr-in').value,tout=$('corr-out').value,reason=$('corr-reason').value.trim();
+    if(!day)return msg.textContent='Choose the day.';
+    if(day>new Date().toISOString().slice(0,10))return msg.textContent='The day cannot be in the future.';
+    if(!tin||!tout)return msg.textContent='Fill in both times.';
+    if(tout<=tin)return msg.textContent='"Left at" must be after "Arrived at".';
+    if(reason.length<5)return msg.textContent='Please give a short reason.';
+    const rec=this._recOnDay(this.user.id,day);
+    const u=this.user;
+    const row={id:this._uid('CR'),staff_id:u.id,name:u.name,unit:(u.unit||'').trim(),work_date:day,kind,
+      record_in:rec?rec.in:null,requested_in:new Date(day+'T'+tin).toISOString(),requested_out:new Date(day+'T'+tout).toISOString(),
+      reason,supervisor_id:this._corrSupervisor(u.id),status:'Pending'};
+    msg.textContent='Sending…';
+    const r=await API._insert('attendance_corrections',row);
+    if(!r){msg.textContent=/missing|does not exist/i.test(API.lastError||'')?'Corrections are not switched on yet. Ask the administrator to install the December update.':'Could not send: '+(API.lastError||'try again');return;}
+    closeModal('corr-modal');
+    this.audit('Correction requested','Attendance',u.name,kind+' · '+day+' · '+tin+'–'+tout+' · '+reason);
+    toast('Sent to '+esc(this.staff[row.supervisor_id]?.name||'your supervisor')+' ✓');
+    this.renderMyCorrections(isManagerRole(u.role)?'m-':'st-');
+  }
+  async _loadCorrections(force){
+    if(!force&&this._corrRows&&Date.now()-this._corrAt<60000)return this._corrRows;
+    const rows=await API._get('attendance_corrections','order=created_at.desc&limit=300');
+    this._corrRows=rows||[];this._corrAt=Date.now();this._corrOff=rows===null;
+    return this._corrRows;
+  }
+  async renderMyCorrections(pfx){
+    const box=$(pfx==='m-'?'m-corr-mine':'st-corr-mine');if(!box||!this.user)return;
+    const rows=(await this._loadCorrections()).filter(r=>r.staff_id===this.user.id).slice(0,5);
+    if(!rows.length){box.innerHTML='';return;}
+    const cls={Pending:'b-active',Approved:'b-ok',Rejected:'b-err'};
+    box.innerHTML='<div class="tcard" style="margin-bottom:1rem"><div class="tcard-hdr"><h4>My correction requests</h4></div><div class="scr"><table><thead><tr><th>Day</th><th>What</th><th>Asked for</th><th>Status</th></tr></thead><tbody>'
+      +rows.map(r=>`<tr><td>${fmtISO(r.work_date)}</td><td>${esc(r.kind)}</td><td>${fmtT(r.requested_in)} – ${fmtT(r.requested_out)}</td><td><span class="badge ${cls[r.status]||''}">${esc(r.status)}</span>${r.decision_note?`<div style="font-size:.75rem;color:var(--text2)">${esc(r.decision_note)}</div>`:''}</td></tr>`).join('')
+      +'</tbody></table></div></div>';
+  }
+  async renderTeamCorrections(){
+    const card=$('m-corr-card'),body=$('m-corr-body');if(!card||!body||!this.user)return;
+    const uid=this.user.id;
+    const rows=(await this._loadCorrections(true)).filter(r=>r.status==='Pending'&&r.staff_id!==uid&&(r.supervisor_id===uid||(uid===COUNTRY_LEADER_ID&&!this.staff[r.supervisor_id])));
+    card.style.display=rows.length?'':'none';
+    body.innerHTML=rows.map(r=>`<tr><td><strong>${esc(r.name)}</strong><div style="font-size:.75rem;color:var(--text3)">${esc(r.unit||'')}</div></td>
+      <td>${fmtISO(r.work_date)}</td><td>${esc(r.kind)}${r.record_in?`<div style="font-size:.75rem;color:var(--text3)">was in ${fmtT(r.record_in)}</div>`:''}</td>
+      <td>${fmtT(r.requested_in)} – ${fmtT(r.requested_out)}</td><td style="font-size:.8rem;color:var(--text2)">${esc(r.reason||'')}</td>
+      <td style="white-space:nowrap"><button class="bsm bsm-teal" onclick="APP.decideCorrection('${esc(r.id)}','Approved')">✓ Approve</button> <button class="bsm" onclick="APP.decideCorrection('${esc(r.id)}','Rejected')">✕ Reject</button></td></tr>`).join('');
+  }
+  async decideCorrection(id,status){
+    const c=(this._corrRows||[]).find(r=>r.id===id);if(!c)return;
+    if(c.staff_id===this.user.id)return toast('You cannot approve your own request.','err');
+    let note='';
+    if(status==='Rejected'){note=await askText('Reject correction','Tell '+c.name.split(' ')[0]+' why (they will see this).',{okLabel:'Reject',required:true});if(note===null)return;}
+    else if(!(await askConfirm('Approve correction?',c.name+': '+c.kind+' on '+fmtISO(c.work_date)+'\nRecord will read '+fmtT(c.requested_in)+' – '+fmtT(c.requested_out)+'.','Approve')))return;
+    if(status==='Approved'){
+      const hrs=fx((new Date(c.requested_out)-new Date(c.requested_in))/3600000);
+      const existing=await API._get('attendance','staff_id=eq.'+encodeURIComponent(c.staff_id)+'&date=eq.'+encodeURIComponent(fmtD(c.requested_in))+'&limit=1');
+      let ok;
+      if(existing&&existing.length){
+        ok=await API._update('attendance','id=eq.'+existing[0].id,{clock_in:c.requested_in,clock_out:c.requested_out,hours:hrs,status:'Completed (corrected)'});
+      } else {
+        ok=await API._insert('attendance',{date:fmtD(c.requested_in),staff_id:c.staff_id,name:c.name,unit:c.unit||'',clock_in:c.requested_in,clock_out:c.requested_out,hours:hrs,status:'Completed (corrected)',work_mode:'Office'});
+      }
+      if(ok===null)return toast('Could not change the record: '+esc(API.lastError||''),'err');
+      const rec=this.records.find(r=>r.id===c.staff_id&&String(r.in||'').slice(0,10)===c.work_date);
+      if(rec){rec.in=c.requested_in;rec.out=c.requested_out;rec.hours=hrs;rec.status='Completed (corrected)';}
+      else this.records.push({date:fmtD(c.requested_in),id:c.staff_id,name:c.name,unit:c.unit||'',in:c.requested_in,out:c.requested_out,hours:hrs,status:'Completed (corrected)',work_mode:'Office'});
+      this._cacheR();
+    }
+    const u=await API._update('attendance_corrections','id=eq.'+encodeURIComponent(id),{status,decided_by:this.user.name,decided_at:new Date().toISOString(),decision_note:note||''});
+    if(u===null)return toast('Saved the record, but could not update the request: '+esc(API.lastError||''),'err');
+    this.audit('Correction '+status.toLowerCase(),'Attendance',c.name,c.kind+' · '+c.work_date+(note?' · '+note:''));
+    toast(status+' ✓');this._corrAt=0;this.renderMgrRecs();
+  }
+
+  /* F4: supervisor confirms (or queries) weekend / holiday field work */
+  async confirmFieldDay(staffId,inISO){
+    const r=this.records.find(x=>x.id===staffId&&x.in===inISO);if(!r)return;
+    const ok=await askConfirm('Confirm field work?',r.name+' recorded field work on '+fmtD(r.date||r.in)+'. Confirm this was agreed work?','Confirm');
+    if(!ok)return;
+    const mode=String(r.work_mode||'Field').replace('to confirm','confirmed by '+(this.user.name||'').split(' ')[0]);
+    const rows=await API._get('attendance','staff_id=eq.'+encodeURIComponent(staffId)+'&clock_in=eq.'+encodeURIComponent(inISO)+'&limit=1');
+    if(!rows||!rows.length)return toast('Record not found on the server','err');
+    const u=await API._update('attendance','id=eq.'+rows[0].id,{work_mode:mode});
+    if(u===null)return toast('Could not confirm: '+esc(API.lastError||''),'err');
+    r.work_mode=mode;this._cacheR();
+    this.audit('Field work confirmed','Attendance',r.name,fmtD(r.date||r.in));
+    toast('Confirmed ✓');this.renderMgrRecs();
   }
   setMgrFilter(key,val,el){this._mgrFilter[key]=val;el.closest('.filter-chips').querySelectorAll('.chip').forEach(c=>c.classList.remove('active'));el.classList.add('active');this.renderMgrRecs();}
   clearMgrFilters(){this._mgrFilter={status:''};if($('mgr-srch'))$('mgr-srch').value='';if($('mgr-mth'))$('mgr-mth').value='';document.querySelectorAll('#m-recs .chip').forEach(c=>c.classList.remove('active'));document.querySelector('#m-recs .chip-all')?.classList.add('active');this.renderMgrRecs();}
@@ -1703,8 +2048,8 @@ class App{
       const supName=this.staff[l.supervisorId]?.name||l.supervisorId||'—';
       const finName=this.staff[l.finalApproverId]?.name||l.finalApproverId||'—';
       const note=l.finalApproverNote||l.supervisorNote||'—';
-      const editBtn=l.status==='Pending'?`<br><button class="bsm" style="margin-top:4px;font-size:.68rem;background:var(--surf2);border:1px solid var(--border);color:var(--text2)" onclick="APP.openLeaveEditModal('${l.id}')">✏ Edit dates</button>`:'';
-      return`<tr><td>${l.type}</td><td>${fmtISO(l.startDate)}</td><td>${fmtISO(l.endDate)}</td><td>${l.days}</td><td><div style="font-size:.7rem;color:var(--text3)">${supName}</div>${_bdg(l.supervisorStatus,true)}</td><td><div style="font-size:.7rem;color:var(--text3)">${finName}</div>${_bdg(l.finalApproverStatus||l.hrStatus)}</td><td>${_bdg(l.status)}${editBtn}</td><td style="font-size:.74rem;color:var(--text2)">${note}</td></tr>`;
+      const editBtn=l.status==='Pending'?`<br><button class="bsm" style="margin-top:4px;font-size:.72rem;background:var(--surf2);border:1px solid var(--border);color:var(--text2)" onclick="APP.openLeaveEditModal('${l.id}')">✏ Edit dates</button>`:'';
+      return`<tr><td>${esc(l.type)}</td><td>${fmtISO(l.startDate)}</td><td>${fmtISO(l.endDate)}</td><td>${l.days}</td><td><div style="font-size:.72rem;color:var(--text3)">${esc(supName)}</div>${_bdg(l.supervisorStatus,true)}</td><td><div style="font-size:.72rem;color:var(--text3)">${finName}</div>${_bdg(l.finalApproverStatus||l.hrStatus)}</td><td>${_bdg(l.status)}${editBtn}</td><td style="font-size:.74rem;color:var(--text2)">${note}</td></tr>`;
     }).join('');
   }
 
@@ -1741,7 +2086,7 @@ class App{
       supervisor_status:supNA?'N/A':'Pending',supervisor_note:'',
       final_approver_status:supNA?'Pending':'Waiting',final_approver_note:'',
       overall_status:'Pending',updated_at:new Date().toISOString()};
-    msg.innerHTML='<span style="color:var(--teal)">⏳ Saving…</span>';
+    msg.innerHTML='<span style="color:var(--teal-ink)">⏳ Saving…</span>';
     const r=await API._update('leave_requests','id=eq.'+encodeURIComponent(id),upd);
     if(r===null)return msg.innerHTML='<span style="color:var(--red)">Save failed — '+(API.lastError||'reason unknown')+'</span>';
     Object.assign(l,{startDate:s,endDate:e,days,
@@ -1779,17 +2124,15 @@ class App{
   renderMgrLeave(){
     const body=$('mgr-leave-body');if(!body)return;
     const uid=this.user.id;
-    const isFinalApprover=uid===COUNTRY_LEADER_ID||this._isActiveDelegate(uid);
-    const items=isFinalApprover
-      ? this.leave.filter(l=>(l.finalApproverId===COUNTRY_LEADER_ID||l.finalApproverId===uid)&&(l.finalApproverStatus==='Pending'||l.hrStatus==='Pending')&&(l.supervisorStatus==='Approved'||l.supervisorStatus==='N/A'))
-      : this.leave.filter(l=>l.supervisorId===uid&&l.supervisorStatus==='Pending');
+    const items=this._myLeaveQueue();
+    this.renderLeaveCalendar();
     if(!items.length){body.innerHTML='<tr><td colspan="7"><div class="empty"><div class="empty-ico">🏖</div>No pending requests</div></td></tr>';return;}
     body.innerHTML=items.slice().reverse().map(l=>`<tr>
-      <td><strong>${l.name}</strong><div style="font-size:.68rem;color:var(--text2)">${l.unit}</div></td>
-      <td>${l.type}</td>
+      <td><strong>${esc(l.name)}</strong><div style="font-size:.72rem;color:var(--text2)">${esc(l.unit)}</div></td>
+      <td>${esc(l.type)}</td>
       <td style="font-size:.76rem">${fmtISO(l.startDate)} → ${fmtISO(l.endDate)}</td>
       <td>${l.days}</td>
-      <td style="font-size:.75rem;color:var(--text2)">${l.reason||'—'}</td>
+      <td style="font-size:.75rem;color:var(--text2)">${esc(l.reason||'—')}</td>
       <td>${l.sickNote?this._renderSickNoteLink(l.sickNote):'—'}</td>
       <td><button class="bsm bsm-navy" onclick="APP.openLeaveModal('${l.id}')">👁 Review</button></td>
     </tr>`).join('');
@@ -1803,9 +2146,9 @@ class App{
     const items=f?unique.filter(l=>l.status===f):unique;
     if(!items.length){body.innerHTML='<tr><td colspan="9"><div class="empty"><div class="empty-ico">🏖</div>No leave requests</div></td></tr>';return;}
     body.innerHTML=items.slice().reverse().map(l=>`<tr>
-      <td><strong>${l.name}</strong></td><td style="color:var(--text2);font-size:.76rem">${l.unit}</td><td>${l.type}</td>
+      <td><strong>${esc(l.name)}</strong></td><td style="color:var(--text2);font-size:.76rem">${esc(l.unit)}</td><td>${esc(l.type)}</td>
       <td style="font-size:.76rem">${fmtISO(l.startDate)} → ${fmtISO(l.endDate)}</td><td>${l.days}</td>
-      <td style="font-size:.76rem;color:var(--text2)">${l.reason||'—'}</td>
+      <td style="font-size:.76rem;color:var(--text2)">${esc(l.reason||'—')}</td>
       <td><span class="stage-badge ${l.supervisorStatus==='Approved'?'stage-ok':l.supervisorStatus==='Rejected'?'stage-rej':'stage-pend'}">${l.supervisorStatus==='N/A'?'Skipped':l.supervisorStatus}</span></td>
       <td><span class="stage-badge ${(l.finalApproverStatus||l.hrStatus)==='Approved'?'stage-ok':(l.finalApproverStatus||l.hrStatus)==='Rejected'?'stage-rej':'stage-pend'}">${l.finalApproverStatus||l.hrStatus||'Pending'}</span></td>
       <td><button class="bsm bsm-navy" onclick="APP.openLeaveModal('${l.id}')">Review</button></td>
@@ -1846,13 +2189,13 @@ class App{
         ?'<span class="stage-badge stage-ok">✓ Approved</span>'
         :'<span class="stage-badge stage-rej">✗ Rejected</span>';
       return`<tr>
-        <td><strong>${l.name}</strong></td>
-        <td style="font-size:.76rem;color:var(--text2)">${l.unit}</td>
-        <td>${l.type}</td>
+        <td><strong>${esc(l.name)}</strong></td>
+        <td style="font-size:.76rem;color:var(--text2)">${esc(l.unit)}</td>
+        <td>${esc(l.type)}</td>
         <td style="font-size:.76rem">${fmtISO(l.startDate)} → ${fmtISO(l.endDate)}</td>
         <td>${l.days}</td>
         <td>${decBadge}</td>
-        <td style="font-size:.76rem;color:var(--text2)">${note}</td>
+        <td style="font-size:.76rem;color:var(--text2)">${esc(note)}</td>
         <td style="font-size:.74rem;color:var(--text3)">${l.updatedAt?fmtDT(l.updatedAt):(l.appliedAt?fmtDT(l.appliedAt):'—')}</td>
       </tr>`;
     }).join('');
@@ -1883,16 +2226,16 @@ class App{
         :'<span class="stage-badge stage-rej">✗ Rejected</span>';
       const notes=[l.supervisorNote,l.finalApproverNote].filter(n=>n).join(' · ')||'—';
       return`<tr>
-        <td><strong>${l.name}</strong><div style="font-size:.68rem;color:var(--text3)">${l.staffId}</div></td>
-        <td style="font-size:.76rem">${l.unit}</td>
-        <td>${l.type}</td>
+        <td><strong>${esc(l.name)}</strong><div style="font-size:.72rem;color:var(--text3)">${l.staffId}</div></td>
+        <td style="font-size:.76rem">${esc(l.unit)}</td>
+        <td>${esc(l.type)}</td>
         <td style="font-size:.76rem">${fmtISO(l.startDate)}</td>
         <td style="font-size:.76rem">${fmtISO(l.endDate)}</td>
         <td>${l.days}</td>
-        <td style="font-size:.74rem">${supName}<div style="font-size:.66rem">${l.supervisorStatus==='N/A'?'Skipped':l.supervisorStatus}</div></td>
-        <td style="font-size:.74rem">${finalName}<div style="font-size:.66rem">${l.finalApproverStatus||'—'}</div></td>
+        <td style="font-size:.74rem">${esc(supName)}<div style="font-size:.72rem">${l.supervisorStatus==='N/A'?'Skipped':l.supervisorStatus}</div></td>
+        <td style="font-size:.74rem">${esc(finalName)}<div style="font-size:.72rem">${l.finalApproverStatus||'—'}</div></td>
         <td>${statusBadge}</td>
-        <td style="font-size:.74rem;color:var(--text2);max-width:120px">${notes}</td>
+        <td style="font-size:.74rem;color:var(--text2);max-width:120px">${esc(notes)}</td>
         <td style="font-size:.72rem;color:var(--text3)">${l.updatedAt?fmtDT(l.updatedAt):(l.appliedAt?fmtDT(l.appliedAt):'—')}</td>
       </tr>`;
     }).join('');
@@ -1909,29 +2252,97 @@ class App{
       const supName=this.staff[l.supervisorId]?.name||l.supervisorId||'';
       const finalName=this.staff[l.finalApproverId]?.name||l.finalApproverId||'';
       const notes=[l.supervisorNote,l.finalApproverNote].filter(n=>n).join(' | ')||'';
-      csv+=`"${l.staffId}","${l.name}","${l.unit}","${l.type}","${l.startDate}","${l.endDate}","${l.days}","${supName}","${l.supervisorStatus}","${finalName}","${l.finalApproverStatus||''}","${l.status}","${notes}","${l.updatedAt||l.appliedAt||''}"\n`;
+      csv+=`"${l.staffId}","${l.name}","${l.unit}","${l.type}","${l.startDate}","${l.endDate}","${l.days}","${esc(supName)}","${l.supervisorStatus}","${esc(finalName)}","${l.finalApproverStatus||''}","${l.status}","${notes}","${l.updatedAt||l.appliedAt||''}"\n`;
     });
     this._dl(csv,'THP_Leave_Register_'+Date.now()+'.csv','text/csv');
   }
 
+  /* ── Leave approval queue (review item 29) ──
+     Which stage, if any, this person decides for a request.
+     - Supervisor stage: they are the named supervisor and it is still pending.
+     - Final stage: they are the Country Leader or the active delegate, and the
+       supervisor has approved (or was skipped).
+     Nobody decides their own request, except the Country Leader's own leave,
+     which has no one above it in the app. */
+  _leaveStageFor(l,uid){
+    if(!l||!uid)return null;
+    if(l.staffId===uid&&uid!==COUNTRY_LEADER_ID)return null;
+    if(l.supervisorId===uid&&l.supervisorStatus==='Pending')return 'supervisor';
+    const isFinal=uid===COUNTRY_LEADER_ID||this._isActiveDelegate(uid);
+    if(isFinal&&(l.finalApproverId===COUNTRY_LEADER_ID||l.finalApproverId===uid)
+      &&(l.finalApproverStatus==='Pending'||l.hrStatus==='Pending')
+      &&(l.supervisorStatus==='Approved'||l.supervisorStatus==='N/A')
+      &&l.status!=='Approved'&&l.status!=='Rejected')return 'final';
+    return null;
+  }
+  _myLeaveQueue(){const uid=this.user?.id;return this.leave.filter(l=>this._leaveStageFor(l,uid));}
+
   openLeaveModal(id){
     const lv=this.leave.find(l=>l.id===id);if(!lv)return;
     const uid=this.user?.id;
-    const isFinalApprover=uid===COUNTRY_LEADER_ID||this._isActiveDelegate(uid);
+    const stageFor=this._leaveStageFor(lv,uid);
+    if(!stageFor){toast(lv.staffId===uid?'You cannot approve your own leave request.':'This request is not waiting on you.','err');return;}
+    const isFinalApprover=stageFor==='final';
     const supName=this.staff[lv.supervisorId]?.name||'—';
     const finalName=this.staff[lv.finalApproverId]?.name||'—';
     const _bs=(s)=>s==='Approved'?'stage-ok':s==='Rejected'?'stage-rej':s==='N/A'?'stage-ok':'stage-pend';
     $('lm-title').textContent=(isFinalApprover?'✅ Final Approval — ':'👤 Supervisor Review — ')+lv.name;
-    let infoHTML=`<strong>Type:</strong> ${lv.type} &nbsp; <strong>Days:</strong> ${lv.days}<br>
+    let infoHTML=`<strong>Type:</strong> ${esc(lv.type)} &nbsp; <strong>Days:</strong> ${lv.days}<br>
       <strong>Dates:</strong> ${fmtISO(lv.startDate)} → ${fmtISO(lv.endDate)}<br>
-      <strong>Reason:</strong> ${lv.reason||'—'}<br>`;
-    if(lv.compRef)infoHTML+=`<strong>Compensatory Dates Worked:</strong> ${lv.compRef}<br>`;
+      <strong>Reason:</strong> ${esc(lv.reason||'—')}<br>`;
+    if(lv.compRef)infoHTML+=`<strong>Compensatory Dates Worked:</strong> ${esc(lv.compRef)}<br>`;
     if(lv.sickNote)infoHTML+=`<strong>Medical Doc:</strong> ${this._renderSickNoteLink(lv.sickNote)}<br>`;
-    if(lv.handoverNote)infoHTML+=`<strong>Handover Note:</strong> <span style="color:var(--text)">${lv.handoverNote}</span> <button class="bsm bsm-navy" style="margin-left:6px;font-size:.7rem" onclick="APP._dlHandover('${id}')">⬇ Download</button><br>`;
-    infoHTML+=`<strong>Supervisor (${supName}):</strong> <span class="stage-badge ${_bs(lv.supervisorStatus)}">${lv.supervisorStatus}</span><br>
-      <strong>Final (${finalName}):</strong> <span class="stage-badge ${_bs(lv.finalApproverStatus||lv.hrStatus)}">${lv.finalApproverStatus||lv.hrStatus||'Pending'}</span>`;
+    if(lv.handoverNote)infoHTML+=`<strong>Handover Note:</strong> <span style="color:var(--text)">${esc(lv.handoverNote)}</span> <button class="bsm bsm-navy" style="margin-left:6px;font-size:.72rem" onclick="APP._dlHandover('${id}')">⬇ Download</button><br>`;
+    infoHTML+=`<strong>Supervisor (${esc(supName)}):</strong> <span class="stage-badge ${_bs(lv.supervisorStatus)}">${lv.supervisorStatus}</span><br>
+      <strong>Final (${esc(finalName)}):</strong> <span class="stage-badge ${_bs(lv.finalApproverStatus||lv.hrStatus)}">${lv.finalApproverStatus||lv.hrStatus||'Pending'}</span>`;
+    // F3: warn when others in the same unit are away on overlapping days
+    const clash=this._leaveClashes(lv);
+    if(clash.length){
+      const unitSize=Object.values(this.staff).filter(s=>s&&s.active!==false&&(s.unit||'')===(lv.unit||'')).length;
+      infoHTML+=`<div class="clash-box" role="note"><strong>⚠ ${clash.length} other${clash.length>1?'s':''} in ${esc(lv.unit||'this unit')} ${clash.length>1?'are':'is'} away on some of these days</strong>`
+        +(unitSize?` <span style="opacity:.8">(unit of ${unitSize})</span>`:'')
+        +'<ul>'+clash.map(c=>`<li>${esc(c.name)} — ${esc(c.type)}, ${fmtISO(c.startDate)} → ${fmtISO(c.endDate)} <em>(${esc(c.status)})</em></li>`).join('')+'</ul></div>';
+    }
     $('lm-info').innerHTML=infoHTML;
     $('lm-note').value='';$('lm-id').value=id;$('leave-modal').classList.add('open');
+  }
+  /* F3: other approved or pending leave in the same unit that overlaps this one */
+  _leaveClashes(lv){
+    const s=lv.startDate,e=lv.endDate;if(!s||!e)return[];
+    return this.leave.filter(o=>o.id!==lv.id&&o.staffId!==lv.staffId&&(o.unit||'')===(lv.unit||'')
+      &&o.status!=='Rejected'&&o.status!=='Cancelled'&&o.startDate<=e&&o.endDate>=s);
+  }
+  /* F3: month calendar of who is away (the manager's team; everyone for HR, CL, admin) */
+  renderLeaveCalendar(){
+    const box=$('m-leave-cal');if(!box)return;
+    const mi=$('m-leave-cal-month');
+    if(mi&&!mi.value)mi.value=new Date().toISOString().slice(0,7);
+    const [y,m]=(mi?.value||new Date().toISOString().slice(0,7)).split('-').map(Number);
+    const days=new Date(y,m,0).getDate();
+    const first=`${y}-${String(m).padStart(2,'0')}-01`,last=`${y}-${String(m).padStart(2,'0')}-${days}`;
+    const all=this._seesAllStaff();const team=all?null:this._myTeamIds();
+    const items=this.leave.filter(l=>l.status!=='Rejected'&&l.status!=='Cancelled'&&l.startDate<=last&&l.endDate>=first
+      &&(all||team.has(l.staffId)||l.staffId===this.user.id));
+    if(!items.length){box.innerHTML='<div class="empty" style="padding:1rem">Nobody is on leave this month.</div>';return;}
+    const by={};items.forEach(l=>{(by[l.staffId]=by[l.staffId]||{name:l.name,unit:l.unit,list:[]}).list.push(l);});
+    const rows=Object.values(by).sort((a,b)=>(a.unit||'').localeCompare(b.unit||'')||a.name.localeCompare(b.name));
+    const dayISO=d=>`${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+    const counts={};
+    let h='<table class="lcal"><thead><tr><th>Staff</th>';
+    for(let d=1;d<=days;d++){const wd=new Date(y,m-1,d).getDay();h+=`<th class="${wd===0||wd===6?'we':''}">${d}</th>`;}
+    h+='</tr></thead><tbody>';
+    rows.forEach(r=>{
+      h+=`<tr><td><strong>${esc(r.name)}</strong><div class="lcal-u">${esc(r.unit||'')}</div></td>`;
+      for(let d=1;d<=days;d++){
+        const iso=dayISO(d);const wd=new Date(y,m-1,d).getDay();
+        const l=r.list.find(x=>x.startDate<=iso&&x.endDate>=iso);
+        if(l&&wd!==0&&wd!==6){const k=(r.unit||'')+'|'+iso;counts[k]=(counts[k]||0)+1;}
+        h+=`<td class="${wd===0||wd===6?'we':''}${l?(l.status==='Approved'?' on':' pend'):''}" title="${l?esc(l.type+' ('+l.status+')'):''}"></td>`;
+      }
+      h+='</tr>';
+    });
+    h+='</tbody></table><div class="lcal-key"><span class="k on"></span> Approved <span class="k pend"></span> Waiting for approval <span class="k we"></span> Weekend</div>';
+    box.innerHTML=h;
   }
 
   /* ── Download handover note as text file ── */
@@ -1946,8 +2357,9 @@ class App{
     const id=$('lm-id').value,note=$('lm-note').value.trim();
     const lv=this.leave.find(l=>l.id===id);if(!lv)return;
     const uid=this.user?.id;
-    const isFinalApprover=uid===COUNTRY_LEADER_ID||this._isActiveDelegate(uid);
-    const stage=isFinalApprover?'final':'supervisor';
+    const stage=this._leaveStageFor(lv,uid);
+    if(!stage){toast(lv.staffId===uid?'You cannot approve your own leave request.':'This request is no longer waiting on you.','err');closeModal('leave-modal');return;}
+    const isFinalApprover=stage==='final';
 
     /* SERVER FIRST */
     const extraEmailData={
@@ -1989,7 +2401,7 @@ class App{
     this._updateSortHeaders('ad-table',this._sort.ad);
     const body=$('ad-body');
     if(!recs.length){body.innerHTML='<tr><td colspan="8"><div class="empty"><div class="empty-ico">📭</div>No records</div></td></tr>';return;}
-    body.innerHTML=recs.map(r=>`<tr><td>${fmtD(r.date||r.in)}</td><td><strong>${r.name}</strong></td><td>${r.unit}</td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'<span style="color:var(--teal)">Active</span>'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td><td><button class="bsm" style="background:rgba(239,68,68,.15);color:#ef4444;border:1px solid rgba(239,68,68,.25)" onclick="APP.deleteRecord('${r.id}','${r.in}')">🗑</button></td></tr>`).join('');
+    body.innerHTML=recs.map(r=>`<tr><td>${fmtD(r.date||r.in)}</td><td><strong>${esc(r.name)}</strong></td><td>${esc(r.unit)}</td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'<span style="color:var(--teal-ink)">Active</span>'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td><td><button class="bsm" style="background:rgba(239,68,68,.15);color:#ef4444;border:1px solid rgba(239,68,68,.25)" onclick="APP.deleteRecord('${r.id}','${r.in}')">🗑</button></td></tr>`).join('');
   }
   setAdFilter(key,val,el){this._adFilter[key]=val;el.closest('.filter-chips').querySelectorAll('.chip').forEach(c=>c.classList.remove('active'));el.classList.add('active');this.renderAdmin();}
   clearAdFilters(){this._adFilter={status:''};if($('ad-srch'))$('ad-srch').value='';if($('ad-mth'))$('ad-mth').value='';if($('ad-unit'))$('ad-unit').value='';document.querySelectorAll('#a-recs .chip').forEach(c=>c.classList.remove('active'));document.querySelector('#a-recs .chip-all')?.classList.add('active');this.renderAdmin();}
@@ -2023,7 +2435,7 @@ class App{
   }
 
   async deleteRecord(staffId,inTime){
-    if(!confirm('Delete this record?'))return;
+    if(!(await askConfirm('Please confirm','Delete this record?')))return;
     /* SERVER FIRST — find by staff_id + clock_in, then delete by Supabase id */
     try{
       const rows=await API._get('attendance','staff_id=eq.'+encodeURIComponent(staffId)+'&clock_in=eq.'+encodeURIComponent(inTime)+'&limit=1');
@@ -2063,7 +2475,7 @@ class App{
     if(!ent.length){grid.innerHTML='<div class="empty"><div class="empty-ico">👥</div>No staff</div>';return;}
     grid.innerHTML=ent.map(([id,s])=>{
       const col=s.color||avColor(s.name);
-      return`<div class="scard"${s.active===false?' style="opacity:.55"':''}><div class="scard-top"><div class="av" style="background:${col}">${ini(s.name)}</div><div class="s-info"><div class="s-name">${s.name}</div><div class="s-id">${id}</div></div></div><div class="s-meta"><span class="s-unit">${s.unit||'—'}</span><span class="s-role-badge role-${s.role||'staff'}">${roleLabel(s.role)}</span></div><div class="scard-btns"><button class="btn-edit" onclick="APP.openEdit('${id}')">✏ Edit</button><button class="btn-edit" style="background:rgba(245,166,35,.1);border-color:rgba(245,166,35,.2);color:var(--gold)" onclick="APP.adminResetPass('${id}')">🔑 Reset</button><button class="btn-edit" style="background:${s.active===false?'rgba(22,163,74,.12);color:#16a34a':'rgba(100,116,139,.12);color:var(--text2)'}" onclick="APP.toggleStaffActive('${id}')">${s.active===false?'↩ Reactivate':'⏸ Deactivate'}</button><button class="btn-del" onclick="APP.delStaff('${id}')">🗑</button></div></div>`;
+      return`<div class="scard"${s.active===false?' style="opacity:.55"':''}><div class="scard-top"><div class="av" style="background:${col}">${ini(s.name)}</div><div class="s-info"><div class="s-name">${esc(s.name)}</div><div class="s-id">${id}</div></div></div><div class="s-meta"><span class="s-unit">${esc(s.unit||'—')}</span><span class="s-role-badge role-${s.role||'staff'}">${roleLabel(s.role)}</span></div><div class="scard-btns"><button class="btn-edit" onclick="APP.openEdit('${id}')">✏ Edit</button><button class="btn-edit" style="background:rgba(245,166,35,.1);border-color:rgba(245,166,35,.2);color:var(--gold)" onclick="APP.adminResetPass('${id}')">🔑 Reset</button><button class="btn-edit" style="background:${s.active===false?'rgba(22,163,74,.12);color:#16a34a':'rgba(100,116,139,.12);color:var(--text2)'}" onclick="APP.toggleStaffActive('${id}')">${s.active===false?'↩ Reactivate':'⏸ Deactivate'}</button><button class="btn-del" onclick="APP.delStaff('${id}')">🗑</button></div></div>`;
     }).join('');
   }
   async addStaff(){
@@ -2074,7 +2486,7 @@ class App{
     if(!id||!name||!unit||!pass)return toast('Fill all required fields','err');
     if(this.staff[id])return toast('Staff ID exists','err');
     if(!/^THPG\/\d{2}\/\d{4}(-\d+)?$/i.test(id))return toast('Format: THPG/MM/YYYY','err');
-    if(pass.length<4)return toast('Min 4 char password','err');
+    {const pp=passwordProblem(pass);if(pp)return toast('Temporary password: '+pp,'err');}
     const color=avColor(name);
     const phoneVal=$('ns-phone')?.value.trim()||'';
     const staffData={name,unit,role,color,email,gender,supervisor,phone:phoneVal};
@@ -2103,10 +2515,10 @@ class App{
   _populateSupervisorDropdown(){
     const sel=$('ns-supervisor');if(!sel)return;
     const managers=Object.entries(this.staff).filter(([,s])=>s.role==='manager'||s.role==='country_leader');
-    sel.innerHTML='<option value="">-- None --</option>'+managers.map(([id,s])=>`<option value="${id}">${s.name}</option>`).join('');
+    sel.innerHTML='<option value="">-- None --</option>'+managers.map(([id,s])=>`<option value="${id}">${esc(s.name)}</option>`).join('');
   }
   async delStaff(id){
-    if(!confirm('Remove '+this.staff[id]?.name+'?'))return;
+    if(!(await askConfirm('Please confirm','Remove '+this.staff[id]?.name+'?')))return;
     await API.deleteStaff(id);
     delete this.staff[id];this._cacheS();this._renderStaffGrid();toast('Staff removed.');
   }
@@ -2125,23 +2537,52 @@ class App{
   }
   async adminResetPass(id){
     const s=this.staff[id];if(!s)return;
-    const newPass=prompt(`Reset password for ${s.name}?\nEnter new (min 4) or blank for "1234".`);
-    if(newPass===null)return;
-    const plainPass=newPass.trim()||'1234';
-    if(plainPass.length<4)return toast('Min 4 characters','err');
+    const ok=await askConfirm('Reset password for '+s.name+'?','A new temporary password will be created. '+s.name.split(' ')[0]+' will have to choose their own the next time they sign in.','Reset password');
+    if(!ok)return;
+    const plainPass=tempPassword();
     const r=await API.adminSetPassword(id,await hashPass(id,plainPass));
-    if(!r||!r.success)return toast('Reset failed: '+(r?.error||'server error'),'err');
+    if(!r||!r.success)return toast('Reset failed: '+esc(r?.error||'server error'),'err');
     this.audit('Password reset by admin','Security',s.name,id);
-    toast(`Password reset for ${s.name} ☁️`);
-    toast(`Tell ${s.name.split(' ')[0]}: new password is ${plainPass}`,'info');
+    showInfoBox('Password reset for '+s.name,
+      'Give '+esc(s.name.split(' ')[0])+' this temporary password in person or by phone call:'
+      +'<div style="font:700 1.5rem/1.2 ui-monospace,Consolas,monospace;letter-spacing:.12em;text-align:center;margin:1rem 0;padding:.8rem;border-radius:12px;background:var(--surf2);color:var(--navy)">'+plainPass+'</div>'
+      +'It works once: they will be asked to choose their own password straight away.');
   }
 
   _checkDefaultPass(prefix){
     const notice=$(prefix==='mgr'?'m-chpw-first-notice':'chpw-first-notice');
     if(!notice)return;
     const raw=this._loginRawPass||'';
-    const isDefault=raw==='1234'||/^[A-Z0-9]{6}$/.test(raw);
+    const isDefault=isTempPassword(raw);
     notice.style.display=isDefault?'flex':'none';
+    // Review item 38: a temporary, default or weak password must be replaced now
+    if(raw&&(isDefault||passwordProblem(raw)))this._openForcePw(isDefault);
+  }
+  _openForcePw(isTemp){
+    const m=$('force-pw-modal');if(!m)return;
+    $('fpw-why').textContent=isTemp
+      ?'You signed in with a temporary password. Please choose your own before you continue.'
+      :'Passwords now need at least '+PASS_MIN+' characters, with letters and numbers. Please choose a new one before you continue.';
+    $('fpw-new').value='';$('fpw-confirm').value='';$('fpw-msg').textContent='';
+    m.classList.add('open');setTimeout(()=>$('fpw-new')?.focus(),250);
+  }
+  async saveForcePw(){
+    const n=$('fpw-new').value,c=$('fpw-confirm').value,msg=$('fpw-msg');
+    const raw=this._loginRawPass||'';
+    const pp=passwordProblem(n);
+    if(pp){msg.textContent=pp;return;}
+    if(n!==c){msg.textContent='The two passwords do not match.';return;}
+    if(n===raw){msg.textContent='Choose a password different from the old one.';return;}
+    msg.textContent='Saving…';
+    const uid=this.user.id;
+    const r=await API.changePassword(uid,[raw,await hashPass(uid,raw)],await hashPass(uid,n));
+    if(r&&r.success){
+      this._loginRawPass=null;
+      closeModal('force-pw-modal');
+      ['chpw-first-notice','m-chpw-first-notice'].forEach(i=>{const e=$(i);if(e)e.style.display='none';});
+      this.audit('Password changed','Security',this.user.name||uid,'Chosen at sign-in');
+      toast('Password saved ✓');
+    } else msg.textContent=r?.error||'Could not save. Check your connection and try again.';
   }
 
   /* ═══════════════════════════════════════════
@@ -2169,7 +2610,7 @@ class App{
     const emergencyContact=$(p+'prof-emergency')?.value.trim()||'';
     const msgEl=$(p+'prof-msg');if(msgEl)msgEl.textContent='';
 
-    if(msgEl)msgEl.innerHTML='<span style="color:var(--teal)">⏳ Saving…</span>';
+    if(msgEl)msgEl.innerHTML='<span style="color:var(--teal-ink)">⏳ Saving…</span>';
     const dob=$(p+'prof-dob')?.value||'';
     const r=await API.updateProfile(uid,{email,phone,emergencyContact});
     if(dob)API._upsert('hr_staff_files',[{staff_id:uid,dob,phone}]).catch(()=>{});
@@ -2192,13 +2633,13 @@ class App{
     const oldPass=$(pfx+'old').value.trim(),newPass=$(pfx+'new').value.trim(),confirmVal=$(pfx+'confirm').value.trim();
     const msgEl=$(pfx+'msg');msgEl.textContent='';
     if(!oldPass||!newPass||!confirmVal){msgEl.innerHTML='<span style="color:var(--red)">Fill all fields.</span>';return;}
-    if(newPass.length<4){msgEl.innerHTML='<span style="color:var(--red)">Min 4 characters.</span>';return;}
+    {const pp=passwordProblem(newPass);if(pp){msgEl.innerHTML='<span style="color:var(--red)">'+pp+'</span>';return;}}
     if(newPass!==confirmVal){msgEl.innerHTML='<span style="color:var(--red)">Don\'t match.</span>';return;}
     if(newPass===oldPass){msgEl.innerHTML='<span style="color:var(--red)">Must be different.</span>';return;}
 
     const uid=this.user.id;
     const newHashed=await hashPass(uid,newPass);
-    msgEl.innerHTML='<span style="color:var(--teal)">⏳ Saving…</span>';
+    msgEl.innerHTML='<span style="color:var(--teal-ink)">⏳ Saving…</span>';
 
     const r=await API.changePassword(uid,[oldPass,await hashPass(uid,oldPass)],newHashed);
 
@@ -2224,7 +2665,7 @@ class App{
       const early=recs.filter(r=>r.status.includes('Early')).length,avg=recs.length?fx(hrs/recs.length):'0.00';
       const rate=recs.length?Math.min(100,Math.round((hrs/(recs.length*8))*100)):0;
       const col=s.color||avColor(s.name);
-      return`<tr><td style="color:var(--text2);font-size:.74rem">${id}</td><td><div style="display:flex;align-items:center;gap:7px"><div class="av av-sm" style="background:${col}">${ini(s.name)}</div><strong>${s.name}</strong></div></td><td>${s.unit}</td><td><span class="s-role-badge role-${s.role||'staff'}">${roleLabel(s.role)}</span></td><td>${recs.length}</td><td>${fx(hrs)}</td><td>${avg}</td><td>${early>0?`<span style="color:var(--gold)">${early}</span>`:early}</td><td><div style="display:flex;align-items:center;gap:6px"><div style="flex:1;height:5px;background:var(--surf2);border-radius:3px"><div style="width:${rate}%;height:100%;background:var(--green);border-radius:3px"></div></div><span style="font-size:.7rem">${rate}%</span></div></td></tr>`;
+      return`<tr><td style="color:var(--text2);font-size:.74rem">${id}</td><td><div style="display:flex;align-items:center;gap:7px"><div class="av av-sm" style="background:${col}">${ini(s.name)}</div><strong>${esc(s.name)}</strong></div></td><td>${esc(s.unit)}</td><td><span class="s-role-badge role-${s.role||'staff'}">${roleLabel(s.role)}</span></td><td>${recs.length}</td><td>${fx(hrs)}</td><td>${avg}</td><td>${early>0?`<span style="color:var(--gold)">${early}</span>`:early}</td><td><div style="display:flex;align-items:center;gap:6px"><div style="flex:1;height:5px;background:var(--surf2);border-radius:3px"><div style="width:${rate}%;height:100%;background:var(--green);border-radius:3px"></div></div><span style="font-size:.72rem">${rate}%</span></div></td></tr>`;
     }).join('');
   }
 
@@ -2278,7 +2719,7 @@ class App{
       if(q)rows=rows.filter(l=>(l.name||'').toLowerCase().includes(q)||(l.staffId||'').toLowerCase().includes(q));
       if(!rows.length)return none(9);
       rows.sort((a,b)=>String(b.startDate).localeCompare(String(a.startDate)));
-      body.innerHTML=rows.map(l=>`<tr><td><strong>${l.name}</strong></td><td>${l.unit||''}</td><td>${l.type}</td>
+      body.innerHTML=rows.map(l=>`<tr><td><strong>${esc(l.name)}</strong></td><td>${esc(l.unit||'')}</td><td>${esc(l.type)}</td>
         <td>${fmtISO(l.startDate)}</td><td>${fmtISO(l.endDate)}</td><td>${l.days}</td>
         <td style="font-size:.74rem">${l.supervisorStatus||''}</td><td style="font-size:.74rem">${l.finalApproverStatus||l.hrStatus||''}</td>
         <td>${_bdg(l.status)}</td></tr>`).join('');
@@ -2289,18 +2730,18 @@ class App{
       const rows=staffList.map(([i,st])=>({i,st,f:this._contractFlag(st.contractEnd)}))
         .sort((a,b)=>(a.f.days??99999)-(b.f.days??99999));
       if(!rows.length)return none(6);
-      body.innerHTML=rows.map(r=>`<tr><td><strong>${r.st.name}</strong><br><span style="font-size:.7rem;color:var(--text3)">${r.i}</span></td>
-        <td>${r.st.unit||'—'}</td><td>${r.st.contractStart?fmtISO(r.st.contractStart):'—'}</td>
+      body.innerHTML=rows.map(r=>`<tr><td><strong>${esc(r.st.name)}</strong><br><span style="font-size:.72rem;color:var(--text3)">${r.i}</span></td>
+        <td>${esc(r.st.unit||'—')}</td><td>${r.st.contractStart?fmtISO(r.st.contractStart):'—'}</td>
         <td>${r.st.contractEnd?fmtISO(r.st.contractEnd):'—'}</td><td>${r.f.days??'—'}</td>
-        <td><span class="c-flag ${r.f.cls}">${r.f.label}</span></td></tr>`).join('');
+        <td><span class="c-flag ${r.f.cls}">${esc(r.f.label)}</span></td></tr>`).join('');
       return;
     }
     if(type==='staffdir'){
       H(['Staff ID','Name','Unit','Role','Email','Phone','Supervisor']);
       if(!staffList.length)return none(7);
-      body.innerHTML=staffList.map(([i,st])=>`<tr><td style="font-size:.76rem">${i}</td><td><strong>${st.name}</strong></td>
-        <td>${st.unit||'—'}</td><td>${roleLabel(st.role)}</td><td style="font-size:.74rem">${st.email||'—'}</td>
-        <td style="font-size:.74rem">${st.phone||'—'}</td><td style="font-size:.74rem">${this._sName(st.supervisor)||'—'}</td></tr>`).join('');
+      body.innerHTML=staffList.map(([i,st])=>`<tr><td style="font-size:.76rem">${i}</td><td><strong>${esc(st.name)}</strong></td>
+        <td>${esc(st.unit||'—')}</td><td>${roleLabel(st.role)}</td><td style="font-size:.74rem">${esc(st.email||'—')}</td>
+        <td style="font-size:.74rem">${esc(st.phone||'—')}</td><td style="font-size:.74rem">${this._sName(st.supervisor)||'—'}</td></tr>`).join('');
       return;
     }
     if(type==='hrfiles'){
@@ -2311,7 +2752,7 @@ class App{
         const f=fm[i]||{};const n=[f.dob,f.phone,f.next_of_kin,f.ssnit_number].filter(v=>v&&String(v).trim()).length;
         const flag=!fm[i]?'<span class="c-flag none">No file</span>':n>=4?'<span class="c-flag green">Complete</span>':n>=2?'<span class="c-flag amber">Partial ('+n+'/4)</span>':'<span class="c-flag red">Started</span>';
         const tick=v=>v&&String(v).trim()?'✓':'—';
-        return `<tr><td><strong>${st.name}</strong></td><td>${st.unit||'—'}</td><td>${tick(f.dob)}</td>
+        return `<tr><td><strong>${esc(st.name)}</strong></td><td>${esc(st.unit||'—')}</td><td>${tick(f.dob)}</td>
           <td>${tick(f.phone)}</td><td>${tick(f.next_of_kin)}</td><td>${tick(f.ssnit_number)}</td><td>${flag}</td></tr>`;}).join('');
       return;
     }
@@ -2324,7 +2765,7 @@ class App{
       body.innerHTML=f.map(r=>{
         const exp=r.expiry_date?String(r.expiry_date).slice(0,10):'';
         const st=exp?(exp<today?'<span class="c-flag red">Expired</span>':'<span class="c-flag green">Valid</span>'):'<span class="c-flag none">—</span>';
-        return `<tr><td><strong>${this._sName(r.staff_id)}</strong></td><td>${r.course||''}</td><td>${r.provider||'—'}</td>
+        return `<tr><td><strong>${esc(this._sName(r.staff_id))}</strong></td><td>${esc(r.course||'')}</td><td>${esc(r.provider||'—')}</td>
           <td>${r.completed_date?String(r.completed_date).slice(0,10):'—'}</td><td>${exp||'—'}</td><td>${st}</td></tr>`;}).join('');
       return;
     }
@@ -2334,7 +2775,7 @@ class App{
       const f=q?rows.filter(r=>(this._sName(r.staff_id)||'').toLowerCase().includes(q)):rows;
       if(!f.length)return none(7);
       body.innerHTML=f.map(r=>{const sc=(+r.final_score||0);
-        return `<tr><td><strong>${this._sName(r.staff_id)}</strong></td><td>${r.period||'—'}</td><td>${r.review_type||''}</td>
+        return `<tr><td><strong>${esc(this._sName(r.staff_id))}</strong></td><td>${esc(r.period||'—')}</td><td>${esc(r.review_type||'')}</td>
           <td style="font-size:.76rem">${this._sName(r.line_manager)||'—'}</td><td><strong>${sc.toFixed(2)}</strong>/5</td>
           <td>${this._ratingWord(sc)}</td><td><span class="c-flag ${r.status==='Closed'||r.status==='Acknowledged'?'green':'amber'}">${r.status||'Draft'}</span></td></tr>`;}).join('');
       return;
@@ -2346,8 +2787,8 @@ class App{
       const rows=await API._get('recruitment_applicants','order=applied_date.desc.nullslast&limit=400')||[];
       const f=q?rows.filter(r=>(r.name||'').toLowerCase().includes(q)):rows;
       if(!f.length)return none(6);
-      body.innerHTML=f.map(r=>`<tr><td><strong>${r.name}</strong></td><td>${vm[r.vacancy_id]||'—'}</td>
-        <td style="font-size:.74rem">${r.email||''}<br>${r.phone||''}</td><td>${this._rcStageFlag(r.stage)}</td>
+      body.innerHTML=f.map(r=>`<tr><td><strong>${esc(r.name)}</strong></td><td>${vm[r.vacancy_id]||'—'}</td>
+        <td style="font-size:.74rem">${esc(r.email||'')}<br>${esc(r.phone||'')}</td><td>${this._rcStageFlag(r.stage)}</td>
         <td>${this._stars(r.rating)}</td><td style="font-size:.76rem">${r.applied_date?String(r.applied_date).slice(0,10):'—'}</td></tr>`).join('');
       return;
     }
@@ -2370,10 +2811,10 @@ class App{
         if(leaveOnDate(this.leave,sid,d.toISOString().slice(0,10)))onl++;
         else if(this.records.some(r=>r.id===sid&&fmtD(r.date||r.in)===ds))pres++;});
       const cf=this._contractFlag(st.contractEnd);
-      const row=(k,v)=>`<tr><td style="color:var(--text2)">${k}</td><td>${v||'—'}</td></tr>`;
-      const sec=t=>`<tr><td colspan="2" style="background:var(--surf2);font-weight:700;color:var(--teal);font-size:.76rem;letter-spacing:.4px">${t}</td></tr>`;
+      const row=(k,v)=>`<tr><td style="color:var(--text2)">${esc(k)}</td><td>${v&&v.html?v.html:esc(v||'—')}</td></tr>`;
+      const sec=t=>`<tr><td colspan="2" style="background:var(--surf2);font-weight:700;color:var(--teal-ink);font-size:.76rem;letter-spacing:.4px">${t}</td></tr>`;
       let h=sec('EMPLOYMENT')
-        +row('Employee ID',sid)+row('Name','<strong>'+st.name+'</strong>')
+        +row('Employee ID',sid)+row('Name',{html:'<strong>'+esc(st.name)+'</strong>'})
         +row('Department / Unit',st.unit)+row('Position',st.position)
         +row('Employment Type',st.employmentType||'Staff')
         +row('Date Joined',st.dateJoined?fmtISO(st.dateJoined):'')
@@ -2382,7 +2823,7 @@ class App{
       h+=sec('CONTRACT &amp; PROBATION')
         +row('Contract Start',st.contractStart?fmtISO(st.contractStart):'')
         +row('Contract End',st.contractEnd?fmtISO(st.contractEnd):'')
-        +row('Contract Status','<span class="c-flag '+cf.cls+'">'+cf.label+'</span>')
+        +row('Contract Status',{html:'<span class="c-flag '+cf.cls+'">'+esc(cf.label)+'</span>'})
         +row('Probation Status',f.probation_status||'N/A')
         +row('Probation Ends',f.probation_end?fmtISO(f.probation_end):'')
         +row('Date Confirmed',f.confirmed_date?fmtISO(f.confirmed_date):'');
@@ -2394,7 +2835,7 @@ class App{
         +row('Next of Kin',(f.next_of_kin||'')+(f.next_of_kin_phone?' · '+f.next_of_kin_phone:''))
         +row('SSNIT Number',f.ssnit_number)+row('Qualifications',f.qualifications);
       h+=sec('ATTENDANCE (selected period)')
-        +row('Working Days',days.length)+row('Days Present','<strong>'+pres+'</strong>')
+        +row('Working Days',days.length)+row('Days Present',{html:'<strong>'+pres+'</strong>'})
         +row('Days On Leave',onl)+row('Days Absent',Math.max(0,days.length-pres-onl));
       h+=sec('LEAVE HISTORY')
         +(lv.length?lv.map(l=>row(l.type,fmtISO(l.startDate)+' → '+fmtISO(l.endDate)+' · '+l.days+'d · '+l.status)).join(''):row('','No leave recorded'));
@@ -2447,15 +2888,14 @@ class App{
   renderMgrReport(){
     const _rt=$('mgr-rep-type')?.value||'attendance';
     if(_rt!=='attendance'){this._renderOtherReport(_rt);return;}
-    const isHR=this.user.id===HR_MANAGER_ID;
-    const isFinance=this.user.id==='THPG/05/2025';
+    const isHR=this.can('hr');
     const hdr=$('m-report-hdr'),body=$('m-report-body');if(!hdr||!body)return;
     const sub=$('m-report-sub');
     if(sub)sub.textContent=isHR?'All staff attendance & leave records':'Staff attendance summary — Present / Absent / On Leave / Holiday';
     if(isHR){
       let recs=this._mgrRepFilter(this.records.slice());
       hdr.innerHTML='<th>Date</th><th>Staff ID</th><th>Name</th><th>Unit</th><th>Clock In</th><th>Clock Out</th><th>Hours</th><th>Status</th>';
-      let rows=recs.length?recs.slice().reverse().map(r=>`<tr><td>${fmtD(r.date||r.in)}</td><td style="color:var(--text2);font-size:.76rem">${r.id}</td><td><strong>${r.name}</strong></td><td>${r.unit}</td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'Active'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td></tr>`).join(''):'<tr><td colspan="8"><div class="empty"><div class="empty-ico">📭</div>No records</div></td></tr>';
+      let rows=recs.length?recs.slice().reverse().map(r=>`<tr><td>${fmtD(r.date||r.in)}</td><td style="color:var(--text2);font-size:.76rem">${r.id}</td><td><strong>${esc(r.name)}</strong></td><td>${esc(r.unit)}</td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'Active'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td></tr>`).join(''):'<tr><td colspan="8"><div class="empty"><div class="empty-ico">📭</div>No records</div></td></tr>';
 
       // Add holiday section for HR report
       const allDays=this._mgrRepDays();
@@ -2472,13 +2912,13 @@ class App{
       // Add leave register section for HR
       const leaveItems=this.leave.filter(l=>l.status==='Approved'||l.status==='Pending');
       if(leaveItems.length){
-        rows+=`<tr><td colspan="8" style="padding:1.2rem .5rem .5rem;border:none"><h4 style="margin:0;color:var(--teal)">🏖 Leave Requests (Approved &amp; Pending)</h4></td></tr>`;
+        rows+=`<tr><td colspan="8" style="padding:1.2rem .5rem .5rem;border:none"><h4 style="margin:0;color:var(--teal-ink)">🏖 Leave Requests (Approved &amp; Pending)</h4></td></tr>`;
         rows+=`<tr style="background:var(--surf2)"><th>Staff</th><th>Unit</th><th>Type</th><th>Dates</th><th>Days</th><th>Supervisor</th><th>Final Status</th><th>Attachment</th></tr>`;
         leaveItems.slice().reverse().forEach(l=>{
           const supName=this.staff[l.supervisorId]?.name||'—';
           const faBdg=l.status==='Approved'?'<span class="stage-badge stage-ok">✓ Approved</span>':'<span class="stage-badge stage-pend">⏳ Pending</span>';
           const attach=l.sickNote?this._renderSickNoteLink(l.sickNote):'—';
-          rows+=`<tr><td><strong>${l.name}</strong></td><td style="font-size:.76rem">${l.unit}</td><td>${l.type}</td><td style="font-size:.76rem">${fmtISO(l.startDate)} → ${fmtISO(l.endDate)}</td><td>${l.days}</td><td style="font-size:.76rem">${supName}</td><td>${faBdg}</td><td>${attach}</td></tr>`;
+          rows+=`<tr><td><strong>${esc(l.name)}</strong></td><td style="font-size:.76rem">${esc(l.unit)}</td><td>${esc(l.type)}</td><td style="font-size:.76rem">${fmtISO(l.startDate)} → ${fmtISO(l.endDate)}</td><td>${l.days}</td><td style="font-size:.76rem">${esc(supName)}</td><td>${faBdg}</td><td>${attach}</td></tr>`;
         });
       }
       body.innerHTML=rows;
@@ -2503,7 +2943,7 @@ class App{
           });
           return{id,name:s.name,unit:s.unit,present,leave,absent};
         }).sort((a,b)=>b.present-a.present||a.name.localeCompare(b.name));
-        body.innerHTML=srows.length?srows.map(r=>`<tr><td style="color:var(--text2);font-size:.76rem">${r.id}</td><td><strong>${r.name}</strong></td><td>${r.unit}</td><td><span class="badge b-ok">${r.present}</span></td><td><span class="badge" style="background:rgba(99,102,241,.15);color:#4338ca">${r.leave}</span></td><td><span class="badge b-err">${r.absent}</span></td><td>${workDays.length}</td></tr>`).join(''):'<tr><td colspan="7"><div class="empty"><div class="empty-ico">📭</div>No data</div></td></tr>';
+        body.innerHTML=srows.length?srows.map(r=>`<tr><td style="color:var(--text2);font-size:.76rem">${r.id}</td><td><strong>${esc(r.name)}</strong></td><td>${esc(r.unit)}</td><td><span class="badge b-ok">${r.present}</span></td><td><span class="badge" style="background:rgba(99,102,241,.15);color:#4338ca">${r.leave}</span></td><td><span class="badge b-err">${r.absent}</span></td><td>${workDays.length}</td></tr>`).join(''):'<tr><td colspan="7"><div class="empty"><div class="empty-ico">📭</div>No data</div></td></tr>';
         return;
       }
       const rows=[];
@@ -2525,14 +2965,14 @@ class App{
       rows.sort((a,b)=>b.dt-a.dt);
       hdr.innerHTML='<th>Staff ID</th><th>Date</th><th>Name</th><th>Unit</th><th>Status</th>';
       body.innerHTML=rows.length?rows.map(r=>{
-        if(r.holiday)return`<tr style="background:rgba(245,166,35,.08)"><td style="color:var(--gold)">📅</td><td style="color:var(--gold);font-weight:600">${r.date}</td><td colspan="2" style="color:var(--gold);font-weight:600">${r.holidayName}</td><td><span class="badge" style="background:rgba(245,166,35,.15);color:#d97706">📅 Holiday</span></td></tr>`;
-        let badge;if(r.present)badge='<span class="badge b-ok">✓ Present</span>';else if(r.onLeave)badge=`<span class="badge" style="background:rgba(99,102,241,.15);color:#4338ca">🌴 ${r.onLeave.type}</span>`;else badge='<span class="badge b-err">✗ Absent</span>';
-        return`<tr><td style="color:var(--text2);font-size:.76rem">${r.id}</td><td>${r.date}</td><td><strong>${r.name}</strong></td><td>${r.unit}</td><td>${badge}</td></tr>`;
+        if(r.holiday)return`<tr style="background:rgba(245,166,35,.08)"><td style="color:var(--gold)">📅</td><td style="color:var(--gold);font-weight:600">${r.date}</td><td colspan="2" style="color:var(--gold);font-weight:600">${esc(r.holidayName)}</td><td><span class="badge" style="background:rgba(245,166,35,.15);color:#d97706">📅 Holiday</span></td></tr>`;
+        let badge;if(r.present)badge='<span class="badge b-ok">✓ Present</span>';else if(r.onLeave)badge=`<span class="badge" style="background:rgba(99,102,241,.15);color:#4338ca">🌴 ${esc(r.onLeave.type)}</span>`;else badge='<span class="badge b-err">✗ Absent</span>';
+        return`<tr><td style="color:var(--text2);font-size:.76rem">${r.id}</td><td>${r.date}</td><td><strong>${esc(r.name)}</strong></td><td>${esc(r.unit)}</td><td>${badge}</td></tr>`;
       }).join(''):'<tr><td colspan="5"><div class="empty"><div class="empty-ico">📭</div>No data</div></td></tr>';
     }
   }
   exportMgrReport(){
-    const isHR=this.user.id===HR_MANAGER_ID;
+    const isHR=this.can('hr');
     if(isHR){
       let recs=this._mgrRepFilter(this.records.slice()).reverse();
       let csv='ATTENDANCE RECORDS\nDate,Staff ID,Name,Unit,Clock In,Clock Out,Hours,Status\n';
@@ -2542,7 +2982,7 @@ class App{
       const leaveItems=this.leave.filter(l=>l.status==='Approved'||l.status==='Pending');
       leaveItems.slice().reverse().forEach(l=>{
         const supName=this.staff[l.supervisorId]?.name||'';
-        csv+=`"${l.staffId}","${l.name}","${l.unit}","${l.type}","${l.startDate}","${l.endDate}","${l.days}","${supName}","${l.status}","${l.sickNote||''}"\n`;
+        csv+=`"${l.staffId}","${l.name}","${l.unit}","${l.type}","${l.startDate}","${l.endDate}","${l.days}","${esc(supName)}","${l.status}","${l.sickNote||''}"\n`;
       });
       this._dl(csv,'THP_HR_Report_'+Date.now()+'.csv','text/csv');
     }
@@ -2562,8 +3002,8 @@ class App{
   _staffQR(){const box=$('st-qr-box');if(!box)return;box.innerHTML='';const url=window.location.href.split('?')[0]+'?staff='+this.user.id;$('st-qr-url').textContent=url;try{new QRCode(box,{text:url,width:148,height:148,colorDark:'#000',colorLight:'#fff',correctLevel:QRCode.CorrectLevel.H});}catch(e){}}
 
   async resetAllData(){
-    if(!confirm('⚠️ Delete ALL records, leave, and reset staff?'))return;
-    if(!confirm('FINAL: This cannot be undone. Proceed?'))return;
+    if(!(await askConfirm('Please confirm','⚠️ Delete ALL records, leave, and reset staff?')))return;
+    if(!(await askConfirm('Please confirm','FINAL: This cannot be undone. Proceed?')))return;
     this.records=[];this.leave=[];
     const r=await API.hydrate();
     if(r&&r.success)this.staff=r.staff||{};
@@ -2579,7 +3019,7 @@ class App{
   /* ── Report HTML builder (shared by Word, PDF, Print) ── */
   _buildReportHTML(forExport){
     const tbl=$('m-report-table');if(!tbl)return'';
-    const isHR=this.user.id===HR_MANAGER_ID;
+    const isHR=this.can('hr');
     const now=new Date();
     const dateStr=now.toLocaleDateString('en-GB',{day:'2-digit',month:'long',year:'numeric'});
     const timeStr=now.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
@@ -2637,7 +3077,7 @@ class App{
     </div>
     <div class="rpt-meta">
       <strong>Generated:</strong> ${dateStr} at ${timeStr}<br>
-      <strong>By:</strong> ${generatedBy}<br>
+      <strong>By:</strong> ${esc(generatedBy)}<br>
       <strong>Report ID:</strong> RPT-${Date.now().toString(36).toUpperCase()}${filterNote}
     </div>
   </div>
@@ -2651,7 +3091,7 @@ class App{
     .replace(/style="background:rgba\(99,102,241,\.15\);color:#4338ca"/g,'class="b-leave"')
   }
   <div class="sig-block">
-    <div class="sig-line"><strong>Prepared by:</strong>${generatedBy}</div>
+    <div class="sig-line"><strong>Prepared by:</strong>${esc(generatedBy)}</div>
     <div class="sig-line"><strong>Reviewed by:</strong>______________________</div>
     <div class="sig-line"><strong>Date:</strong>${dateStr}</div>
   </div>
@@ -2691,6 +3131,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
   exportCSV(mode){
     let recs=this.records.slice();
     if(mode==='staff'||mode==='mgr-my')recs=recs.filter(r=>r.id===this.user.id);
+    if(mode==='manager'&&!this._seesAllStaff()){const team=this._myTeamIds();recs=recs.filter(r=>team.has(r.id));}
     let csv='Date,Staff ID,Name,Unit,Clock In,Clock Out,Hours,Status\n';
     recs.forEach(r=>{csv+=`"${r.date}","${r.id}","${r.name}","${r.unit}","${new Date(r.in).toLocaleString()}","${r.out?new Date(r.out).toLocaleString():'--'}","${r.hours||'--'}","${r.status}"\n`;});
     this._dl(csv,'THP_Attendance_'+Date.now()+'.csv','text/csv');
@@ -2724,10 +3165,10 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       const fileName=parts[0];
       const url=parts[1];
       if(url&&url.startsWith('http')){
-        return `<a href="${url}" target="_blank" rel="noopener" style="color:var(--teal);text-decoration:underline;font-size:.8rem">📎 ${fileName} ↗</a>`;
+        return `<a href="${esc(url)}" target="_blank" rel="noopener" style="color:var(--teal-ink);text-decoration:underline;font-size:.8rem">📎 ${esc(fileName)} ↗</a>`;
       }
     }
-    return `<span style="color:var(--teal);font-size:.8rem">📎 ${sickNote}</span>`;
+    return `<span style="color:var(--teal-ink);font-size:.8rem">📎 ${esc(sickNote)}</span>`;
   }
 
   /* ═══════════════════════════════════════════
@@ -2770,11 +3211,11 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     allRows.sort((a,b)=>a.date.localeCompare(b.date));
 
     const typeBadge=t=>{
-      if(t==='auto')return'<span class="stage-badge" style="background:rgba(34,197,94,.15);color:#16a34a;font-size:.68rem">Built-in</span>';
-      if(t==='fixed')return'<span class="stage-badge" style="background:rgba(59,130,246,.15);color:#2563eb;font-size:.68rem">Fixed</span>';
-      if(t==='custom')return'<span class="stage-badge" style="background:rgba(245,166,35,.15);color:#d97706;font-size:.68rem">Custom</span>';
-      if(t==='override')return'<span class="stage-badge" style="background:rgba(168,85,247,.15);color:#7c3aed;font-size:.68rem">Override</span>';
-      return'<span class="stage-badge stage-pend" style="font-size:.68rem">'+t+'</span>';
+      if(t==='auto')return'<span class="stage-badge" style="background:rgba(34,197,94,.15);color:#16a34a;font-size:.72rem">Built-in</span>';
+      if(t==='fixed')return'<span class="stage-badge" style="background:rgba(59,130,246,.15);color:#2563eb;font-size:.72rem">Fixed</span>';
+      if(t==='custom')return'<span class="stage-badge" style="background:rgba(245,166,35,.15);color:#d97706;font-size:.72rem">Custom</span>';
+      if(t==='override')return'<span class="stage-badge" style="background:rgba(168,85,247,.15);color:#7c3aed;font-size:.72rem">Override</span>';
+      return'<span class="stage-badge stage-pend" style="font-size:.72rem">'+t+'</span>';
     };
 
     const cnt=$('ad-hol-count');if(cnt)cnt.textContent=allRows.length;
@@ -2790,8 +3231,8 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       const actions=r.id
         ?`<button class="bsm" style="background:rgba(59,130,246,.1);color:var(--blue);border:1px solid rgba(59,130,246,.2)" onclick="APP.editHoliday('${r.id}')">✏</button>
            <button class="bsm" style="background:rgba(239,68,68,.1);color:#ef4444;border:1px solid rgba(239,68,68,.2)" onclick="APP.removeHoliday('${r.id}')">🗑</button>`
-        :'<span style="color:var(--text3);font-size:.7rem">System</span>';
-      return`<tr style="${rowStyle}"><td style="font-size:.76rem">${dateDisplay}<div style="font-size:.66rem;color:var(--text3)">${dayName}</div></td><td><strong>${r.name}</strong></td><td>${typeBadge(r.type)}</td><td style="font-size:.72rem;color:var(--text2)">${r.recurring==='yes'?'Every year':year+' only'}</td><td>${actions}</td></tr>`;
+        :'<span style="color:var(--text3);font-size:.72rem">System</span>';
+      return`<tr style="${rowStyle}"><td style="font-size:.76rem">${dateDisplay}<div style="font-size:.72rem;color:var(--text3)">${dayName}</div></td><td><strong>${esc(r.name)}</strong></td><td>${typeBadge(r.type)}</td><td style="font-size:.72rem;color:var(--text2)">${r.recurring==='yes'?'Every year':year+' only'}</td><td>${actions}</td></tr>`;
     }).join('');
   }
 
@@ -2811,7 +3252,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const editId=$('hol-edit-id')?.value;
     if(editId){holiday.id=editId;}
 
-    if(msg)msg.innerHTML='<span style="color:var(--teal)">⏳ Saving…</span>';
+    if(msg)msg.innerHTML='<span style="color:var(--teal-ink)">⏳ Saving…</span>';
     const r=await API.saveHoliday(holiday);
     if(r&&r.success){
       // Refresh holidays
@@ -2847,7 +3288,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
   async removeHoliday(id){
     const h=this.holidays.find(hol=>hol.id===id);
     if(!h)return;
-    if(!confirm('Remove "'+h.name+'" ('+h.date+')?'))return;
+    if(!(await askConfirm('Please confirm','Remove "'+h.name+'" ('+h.date+')?')))return;
     const r=await API.deleteHoliday(id);
     if(r&&r.success){
       this.holidays=this.holidays.filter(hol=>hol.id!==id);
@@ -2858,7 +3299,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
 
   async seedGhanaHolidays(){
     const year=parseInt($('ad-hol-year')?.value)||new Date().getFullYear();
-    if(!confirm('Seed all Ghana public holidays for '+year+'?\nThis adds standard holidays, estimated Eid dates, and Farmer\'s Day.'))return;
+    if(!(await askConfirm('Please confirm','Seed all Ghana public holidays for '+year+'?\nThis adds standard holidays, estimated Eid dates, and Farmer\'s Day.')))return;
     toast('Seeding holidays for '+year+'…','info');
     const r=await API.seedGhanaHolidays(year);
     if(r&&r.success){
@@ -2908,8 +3349,8 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     body.innerHTML=list.map(([id,s])=>{
       const f=fileMap[id];const st=statOf([id,s]);
       const badge=st==='Complete'?'<span class="c-flag green">✓ Complete</span>':st==='Partial'?'<span class="c-flag amber">◐ Partial</span>':st==='Started'?'<span class="c-flag red">◌ Started</span>':'<span class="c-flag none">No file</span>';
-      return `<tr><td><strong>${s.name}</strong><br><span style="font-size:.72rem;color:var(--text3)">${id}</span></td>`+
-        `<td style="font-size:.8rem">${s.unit||'—'}</td>`+
+      return `<tr><td><strong>${esc(s.name)}</strong><br><span style="font-size:.72rem;color:var(--text3)">${id}</span></td>`+
+        `<td style="font-size:.8rem">${esc(s.unit||'—')}</td>`+
         `<td style="font-size:.8rem">${f?.phone||s.phone||'—'}</td>`+
         `<td>${badge}</td>`+
         `<td><button class="bsm bsm-navy" onclick="APP.openHRFileModal('${id}')">🗂 Open</button></td></tr>`;
@@ -2930,7 +3371,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       .filter(([i2,s2])=>(s2.role==='manager'||s2.role==='country_leader')&&i2!==id)
       .sort((a,b)=>a[1].name.localeCompare(b[1].name));
     $('hf-manager').innerHTML='<option value="">— Not set —</option>'
-      +mgrs.map(([i2,s2])=>`<option value="${i2}" ${st.supervisor===i2?'selected':''}>${s2.name}</option>`).join('');
+      +mgrs.map(([i2,s2])=>`<option value="${i2}" ${st.supervisor===i2?'selected':''}>${esc(s2.name)}</option>`).join('');
     const f=await API.getHRFile(id)||{};
     $('hf-probst').value=f.probation_status||'N/A';
     $('hf-probend').value=f.probation_end?String(f.probation_end).slice(0,10):'';
@@ -2957,16 +3398,13 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
   }
   _renderHRDocs(docs){
     $('hf-docs').innerHTML=docs.length
-      ? docs.map((d,i)=>`<span class="hr-doc-chip">📎 <a href="${d.url}" target="_blank">${d.name}</a> <a href="#" onclick="APP.removeHRDoc(${i});return false" style="color:var(--red)">✕</a></span>`).join('')
+      ? docs.map((d,i)=>`<span class="hr-doc-chip">📎 <a href="${esc(d.url)}" target="_blank">${esc(d.name)}</a> <a href="#" onclick="APP.removeHRDoc(${i});return false" style="color:var(--red)">✕</a></span>`).join('')
       : '<span style="font-size:.76rem;color:var(--text3)">No documents uploaded yet.</span>';
   }
-  removeHRDoc(i){
+  async removeHRDoc(i){
     let docs=[];try{docs=JSON.parse($('hf-docs-json').value||'[]');}catch(e){}
     const d=docs[i];if(!d)return;
-    if(!confirm('Remove this document from the staff file?\n\n'+d.name))return;
-    const typed=prompt('This cannot be undone.\n\nType DELETE to confirm removal of:\n'+d.name);
-    if(typed===null)return;
-    if(String(typed).trim().toUpperCase()!=='DELETE')return toast('Not deleted — confirmation did not match','info');
+    if(!(await askConfirm('Delete for good?','Remove this document from the staff file?\n\n'+d.name+'\n\nThis cannot be undone.','Delete',{danger:true,typeToConfirm:'DELETE'})))return;
     this.audit('Staff document removed','Document',this.staff[$('hf-id').value]?.name||'',d.name);
     docs.splice(i,1);
     $('hf-docs-json').value=JSON.stringify(docs);
@@ -2980,7 +3418,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     if(file.size>5*1024*1024)return toast('File too large — maximum 5 MB. Scan at lower resolution or split the document.','err');
     if(this._hfBusy)return toast('An upload is already in progress — please wait','info');
     this._hfBusy=true;
-    $('hf-msg').innerHTML='<span style="color:var(--teal)">⏳ Uploading '+(file.size/1048576).toFixed(1)+' MB — large scans take 30–60 seconds. Please do not close this window.</span>';
+    $('hf-msg').innerHTML='<span style="color:var(--teal-ink)">⏳ Uploading '+(file.size/1048576).toFixed(1)+' MB — large scans take 30–60 seconds. Please do not close this window.</span>';
     try{
       const b64=await this._fileToBase64(file);
       const r=await API.gasPost({action:'uploadHRDoc',staffId:id,fileName:file.name,fileData:b64,mimeType:file.type});
@@ -2997,7 +3435,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
   }
   async saveHRFile(){
     const id=$('hf-id').value;if(!id)return;
-    $('hf-msg').innerHTML='<span style="color:var(--teal)">⏳ Saving…</span>';
+    $('hf-msg').innerHTML='<span style="color:var(--teal-ink)">⏳ Saving…</span>';
     const empUpd={unit:$('hf-dept').value.trim(),position:$('hf-position').value.trim(),
       employment_type:$('hf-emptype').value,date_joined:$('hf-joined').value||null,
       supervisor:$('hf-manager').value,phone:$('hf-phone').value.trim()};
@@ -3031,90 +3469,188 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     } else $('hf-msg').innerHTML='<span style="color:var(--red)">Save failed: '+(API.lastError||'unknown')+'</span>';
   }
 
-  /* ── Privileges (admin-assigned access) ── */
-  _privDefaults(){return{hr:[COUNTRY_LEADER_ID,HR_MANAGER_ID],cases:[HR_MANAGER_ID,COUNTRY_LEADER_ID],payroll:['THPG/01/2026-3','THPG/03/2008','THPG/05/2025',COUNTRY_LEADER_ID]};}
+  /* ── Privileges (admin-assigned access) ──
+     Review items 31, 32, 35, 36, 46 and F6.
+     Stored in settings → key "privileges" as JSON. The original three lists
+     (hr, cases, payroll) keep their meaning, so older copies of the app and
+     TripDesk read them as before. New lists (recruit, assets, audit, reports)
+     start as copies of the people who had them before the split. "until" holds
+     optional end dates: {"hr|THPG/03/2008":"2027-01-31"}. */
+  _privDefaults(){return{hr:[COUNTRY_LEADER_ID,HR_MANAGER_ID],cases:[HR_MANAGER_ID,COUNTRY_LEADER_ID],payroll:['THPG/01/2026-3','THPG/03/2008','THPG/05/2025',COUNTRY_LEADER_ID],reports:['THPG/05/2025',HR_MANAGER_ID]};}
+  get PRIVS(){return[
+    {key:'hr',label:'HR files',hint:'Staff Files, Contracts, Birthdays, Announcements, File Manager, Performance, Training, Org Chart, On/Offboarding, Ask HR',managerOnly:true,
+      panels:['m-hrfiles','m-contracts','m-birthdays','m-announce','m-filemgr','m-performance','m-training','m-orgchart','m-assistant','m-onboard']},
+    {key:'recruit',label:'Recruitment',hint:'Vacancies and applicants',managerOnly:true,panels:['m-recruit']},
+    {key:'assets',label:'Assets',hint:'Laptops, phones and other equipment',managerOnly:true,panels:['m-assets']},
+    {key:'cases',label:'Cases',hint:'Lifecycle and disciplinary cases',managerOnly:true,panels:['m-cases']},
+    {key:'audit',label:'Audit trail',hint:'Who did what in the system',managerOnly:true,panels:['m-audit']},
+    {key:'reports',label:'Reports',hint:'Attendance and leave reports for all staff',managerOnly:true,panels:['m-report']},
+    {key:'payroll',label:'Payroll',hint:'Payroll runs and grants',managerOnly:false,panels:['m-payroll','m-grants','st-payroll']}
+  ];}
   async _fetchPriv(){
     let p={};
     try{const r=await API._get('settings','key=eq.privileges');if(r&&r.length&&r[0].value)p=JSON.parse(r[0].value);}catch(e){}
     const d=this._privDefaults();
-    return{hr:p.hr||d.hr,cases:p.cases||d.cases,payroll:p.payroll||d.payroll};
+    const hr=Array.isArray(p.hr)?p.hr:d.hr;
+    return{hr,cases:p.cases||d.cases,payroll:p.payroll||d.payroll,
+      recruit:p.recruit||hr.slice(),assets:p.assets||hr.slice(),audit:p.audit||hr.slice(),
+      reports:p.reports||d.reports,until:p.until||{}};
   }
+  /* Is privilege `key` in force for staff `id` today? (an end date passed = no) */
+  _privHas(p,key,id){
+    if(!p||!id||!(p[key]||[]).includes(id))return false;
+    const u=(p.until||{})[key+'|'+id];
+    return !u||u>=new Date().toISOString().slice(0,10);
+  }
+  /* can('hr') — use this everywhere instead of checking fixed staff IDs */
+  can(key){
+    if(!this.user)return false;
+    if(this.user.role==='admin')return true;
+    return this._privHas(this._priv,key,this.user.id);
+  }
+  _panelPriv(panelId){const x=this.PRIVS.find(v=>v.panels.includes(panelId));return x?x.key:null;}
   async _applyPrivileges(id){
-    const p=await this._fetchPriv();this._priv=p;
-    const scope=this.user?.role==='admin'?'#sb-admin'
-      :(this.user?.role==='manager'||this.user?.role==='country_leader')?'#sb-mgr':'#sb-staff';
-
-    // Re-assert the hidden state first. Anything not explicitly granted
-    // below stays hidden, whatever earlier code may have done.
-    const GATED={'hr-tab':'hr','contract-tab':'hr','cases-tab':'cases','payroll-tab':'payroll'};
-    const GATED_IDS={
-      'hr-tab':['nav-mgr-hrfiles'],'contract-tab':['nav-mgr-contract'],
-      'cases-tab':['nav-mgr-cases'],'payroll-tab':['nav-mgr-payroll','nav-st-payroll']
-    };
-    // Re-hide by walking every nav item / mobile tab whose panel is gated
-    const GATED_PANELS={
-      payroll:['m-payroll','m-grants','st-payroll'],
-      cases:['m-cases'],
-      hr:['m-hrfiles','m-birthdays','m-announce','m-filemgr','m-performance','m-recruit',
-          'm-training','m-orgchart','m-assistant','m-audit','m-onboard','m-assets'],
-      contract:['m-contracts']
-    };
-    const clsFor=k=>k==='payroll'?'payroll-tab':k==='cases'?'cases-tab':k==='contract'?'contract-tab':'hr-tab';
-    Object.entries(GATED_PANELS).forEach(([k,panels])=>{
-      const cls=clsFor(k);
-      panels.forEach(pid=>{
+    const p=await this._fetchPriv();this._priv=p;this._privAt=Date.now();
+    // Every menu entry (sidebar and phone tab bar) that opens a gated screen
+    this.PRIVS.forEach(v=>{
+      const on=this._privHas(p,v.key,id)||this.user?.role==='admin';
+      v.panels.forEach(pid=>{
         document.querySelectorAll("[onclick*=\"'"+pid+"'\"]").forEach(el=>{
-          if(el.classList.contains('nav-item')||el.classList.contains('mob-tab'))el.classList.add(cls);
+          if(!(el.classList.contains('nav-item')||el.classList.contains('mob-tab')))return;
+          el.classList.remove('hr-tab','contract-tab','cases-tab','payroll-tab');
+          if(!on)el.classList.add('hr-tab');
         });
       });
     });
-
-    const show=(cls)=>{
-      document.querySelectorAll(scope+' .'+cls).forEach(e=>e.classList.remove(cls));
-      document.querySelectorAll('.mob-tab.'+cls).forEach(e=>e.classList.remove(cls));
-    };
-    if(p.hr.includes(id)){
-      show('contract-tab');show('hr-tab');
+    // A gated screen that is open but no longer allowed goes back to the dashboard
+    const open=document.querySelector('.panel.active');
+    if(open){const k=this._panelPriv(open.id);if(k&&!this.can(k))_leaveGatedPanel(open.id);}
+    if(this._privHas(p,'hr',id)){
       document.body.classList.add('hr-mode');
       this.renderHRDash('m-');
     } else {
       document.body.classList.remove('hr-mode');
     }
-    if(p.cases.includes(id))show('cases-tab');
-    if(p.payroll.includes(id))show('payroll-tab');
-
     _restoreNavGroups();_hideEmptyNavGroups();
     setTimeout(()=>{_restoreNavGroups();_hideEmptyNavGroups();},200);
     this.refreshActionBadges();
     if(document.getElementById('m-torate-body')&&this.user?.role!=='staff')this.renderToRate();
     setTimeout(()=>this.showFirstLoginHint(),900);
+    // Item 35: changes made by the admin reach open sessions within 5 minutes
+    if(!this._privTimer)this._privTimer=setInterval(()=>{if(this.user&&this.user.role!=='admin')this._applyPrivileges(this.user.id);},5*60000);
   }
   async renderPrivileges(){
     const body=$('a-priv-body');if(!body)return;
-    body.innerHTML='<tr><td colspan="4" style="color:var(--text3)">Loading…</td></tr>';
-    const p=await this._fetchPriv();
-    const list=Object.entries(this.staff).filter(([i,s])=>s.role!=='admin').sort((a,b)=>a[1].name.localeCompare(b[1].name));
-    body.innerHTML=list.map(([i,s])=>`<tr><td><strong>${s.name}</strong><br><span style="font-size:.72rem;color:var(--text3)">${i} · ${s.role}</span></td>
-      <td style="text-align:center"><input type="checkbox" class="pv-hr" value="${i}" ${p.hr.includes(i)?'checked':''}></td>
-      <td style="text-align:center"><input type="checkbox" class="pv-cases" value="${i}" ${p.cases.includes(i)?'checked':''}></td>
-      <td style="text-align:center"><input type="checkbox" class="pv-pay" value="${i}" ${p.payroll.includes(i)?'checked':''}></td></tr>`).join('');
+    body.innerHTML='<tr><td colspan="9" style="color:var(--text3)">Loading…</td></tr>';
+    const p=await this._fetchPriv();this._privEdit=p;
+    const hdr=$('a-priv-hdr');
+    if(hdr)hdr.innerHTML='<th>Staff</th>'+this.PRIVS.map(v=>`<th style="text-align:center" title="${esc(v.hint)}">${esc(v.label)}</th>`).join('')+'<th>Has access to</th>';
+    this._renderPrivRows();
+  }
+  _renderPrivRows(){
+    const body=$('a-priv-body');if(!body)return;
+    const p=this._privEdit||{};const q=($('priv-search')?.value||'').trim().toLowerCase();
+    const onlyWith=$('priv-only')?.checked;
+    const today=new Date().toISOString().slice(0,10);
+    let list=Object.entries(this.staff).filter(([i,s])=>s.role!=='admin'&&s.active!==false);
+    if(q)list=list.filter(([i,s])=>(s.name+' '+i+' '+(s.unit||'')).toLowerCase().includes(q));
+    if(onlyWith)list=list.filter(([i])=>this.PRIVS.some(v=>(p[v.key]||[]).includes(i)));
+    list.sort((a,b)=>(a[1].unit||'').localeCompare(b[1].unit||'')||a[1].name.localeCompare(b[1].name));
+    if(!list.length){body.innerHTML='<tr><td colspan="9"><div class="empty">No one matches</div></td></tr>';return;}
+    let unit=null;
+    body.innerHTML=list.map(([i,s])=>{
+      const isMgr=isManagerRole(s.role);
+      let head='';
+      if((s.unit||'Unassigned')!==unit){unit=s.unit||'Unassigned';head=`<tr class="priv-unit"><td colspan="9">${esc(unit)}</td></tr>`;}
+      const cells=this.PRIVS.map(v=>{
+        const has=(p[v.key]||[]).includes(i);
+        const until=(p.until||{})[v.key+'|'+i]||'';
+        const expired=has&&until&&until<today;
+        const blocked=v.managerOnly&&!isMgr;
+        return `<td style="text-align:center">
+          <label class="priv-cell${blocked?' priv-blocked':''}" title="${blocked?'Only managers see this screen. Change their role to Manager first.':esc(v.hint)}">
+            <input type="checkbox" class="pv" data-k="${v.key}" value="${esc(i)}" ${has?'checked':''} ${blocked&&!has?'disabled':''} onchange="APP._privToggle(this)" aria-label="${esc(v.label)} for ${esc(s.name)}">
+          </label>
+          <input type="date" class="pv-until" data-k="${v.key}" data-id="${esc(i)}" value="${esc(until)}" ${has?'':'hidden'} title="Access ends after this date (leave empty for no end)" aria-label="End date" onchange="APP._privUntil(this)">
+          ${expired?'<div class="priv-exp">ended</div>':''}${blocked&&has?'<div class="priv-exp">not shown: staff role</div>':''}
+        </td>`;}).join('');
+      const words=this.PRIVS.filter(v=>this._privHas(p,v.key,i)&&!(v.managerOnly&&!isMgr)).map(v=>v.label);
+      return head+`<tr><td><strong>${esc(s.name)}</strong><br><span style="font-size:.75rem;color:var(--text3)">${esc(i)} · ${esc(roleLabel(s.role))}</span><br><button class="bsm bsm-teal" style="margin-top:.3rem" onclick="APP.previewAccess('${esc(i)}')">👁 See as them</button></td>${cells}
+        <td style="font-size:.78rem;color:var(--text2);min-width:140px">${words.length?esc(words.join(', ')):'Their own records only'}</td></tr>`;
+    }).join('');
+  }
+  /* F7: show the admin exactly which menus a person will see */
+  previewAccess(id){
+    const s=this.staff[id];if(!s)return;
+    const p=this._privEdit||this._priv||{};
+    const sb=isManagerRole(s.role)?'sb-mgr':'sb-staff';
+    const items=[...document.querySelectorAll('#'+sb+' .nav-item')].filter(el=>{
+      if(el.classList.contains('cl-only-tab')&&id!==COUNTRY_LEADER_ID)return false;
+      const m=(el.getAttribute('onclick')||'').match(/showPanel\('([^']+)'/);
+      const k=m?this._panelPriv(m[1]):null;
+      return !k||this._privHas(p,k,id);
+    }).map(el=>{
+      const g=el.closest('.nav-group');
+      const grp=g?(g.querySelector('.grp-label')?.textContent||'').trim():'';
+      return {grp,label:(el.textContent||'').replace(/\s+/g,' ').trim()};
+    });
+    const groups={};items.forEach(x=>{(groups[x.grp||'Menu']=groups[x.grp||'Menu']||[]).push(x.label);});
+    const html='<p>'+esc(s.name)+' signs in as <strong>'+esc(roleLabel(s.role))+'</strong> and will see these '+items.length+' menu items'
+      +(this._privDirty?' (including changes not saved yet)':'')+':</p>'
+      +Object.entries(groups).map(([g,l])=>'<div style="margin:.5rem 0"><div style="font-weight:700;font-size:.78rem;color:var(--navy);text-transform:uppercase;letter-spacing:.04em">'+esc(g)+'</div>'
+        +'<div style="font-size:.85rem">'+l.map(esc).join(' · ')+'</div></div>').join('');
+    showInfoBox('What '+s.name.split(' ')[0]+' sees',html);
+  }
+  _privToggle(el){
+    const p=this._privEdit;const k=el.dataset.k,id=el.value;
+    p[k]=(p[k]||[]).filter(x=>x!==id);if(el.checked)p[k].push(id);
+    else if(p.until)delete p.until[k+'|'+id];
+    this._privDirty=true;this._renderPrivRows();
+  }
+  _privUntil(el){
+    const p=this._privEdit;p.until=p.until||{};
+    const key=el.dataset.k+'|'+el.dataset.id;
+    if(el.value)p.until[key]=el.value;else delete p.until[key];
+    this._privDirty=true;
   }
   async savePrivileges(){
-    const grab=c=>[...document.querySelectorAll('.'+c+':checked')].map(e=>e.value);
-    const p={hr:grab('pv-hr'),cases:grab('pv-cases'),payroll:grab('pv-pay')};
-    const r=await API._upsert('settings',[{key:'privileges',value:JSON.stringify(p)}]);
-    if(r){this.audit('Privileges changed','Security','',JSON.stringify(p));toast('Privileges saved ✓ — takes effect at each person\'s next login');}
-    else toast('Save failed — '+(API.lastError||'reason unknown'),'err');
+    const p=this._privEdit;if(!p)return;
+    const out={};this.PRIVS.forEach(v=>{out[v.key]=[...new Set(p[v.key]||[])];});
+    out.until={};Object.entries(p.until||{}).forEach(([k,v])=>{const [key,id]=k.split('|');if(v&&(out[key]||[]).includes(id))out.until[k]=v;});
+    const r=await API._upsert('settings',[{key:'privileges',value:JSON.stringify(out)}]);
+    if(r){
+      this.audit('Privileges changed','Security','',JSON.stringify(out));
+      this._privDirty=false;
+      toast('Privileges saved ✓ — open sessions pick this up within 5 minutes');
+    }
+    else toast('Save failed — '+esc(API.lastError||'reason unknown'),'err');
   }
+
+  /* ── THP print branding (review item 47): the same navy header band and
+     footer as the THP-blue emails, for printouts and PDF exports ── */
+  _printBrandCSS(){return `
+      .thp-band{background:#2D3592;color:#fff;border-radius:10px 10px 0 0;padding:14px 18px;display:flex;align-items:center;gap:14px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+      .thp-band img{width:38px;height:38px;border-radius:6px;background:#fff}
+      .thp-band .t1{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:#3DBFB8;font-weight:700}
+      .thp-band .t2{font-size:16px;font-weight:700;margin-top:2px}
+      .thp-rule{height:4px;background:#3DBFB8;margin:0 0 6px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+      .thp-sub{font-size:9px;color:#64748b;margin:0 0 10px}
+      .thp-foot{margin-top:18px;border-top:1px solid #e2e8f0;padding-top:8px;font-size:8.5px;color:#64748b;text-align:center}`;}
+  _printBand(title,sub){
+    const logo=document.querySelector('.lc-logo')?.src||'';
+    return `<div class="thp-band">${logo?`<img src="${esc(logo)}" alt="">`:''}<div><div class="t1">The Hunger Project — Ghana</div><div class="t2">${esc(title)}</div></div></div>
+      <div class="thp-rule"></div>${sub?`<div class="thp-sub">${esc(sub)}</div>`:''}`;
+  }
+  _printFoot(){return `<div class="thp-foot">The Hunger Project — Ghana · Confidential: for internal use only · attendance.thpghana.org</div>`;}
 
   /* ── Generic branded table print ── */
   printSection(panelId,title){
     const tbl=document.querySelector('#'+panelId+' .scr table');
     if(!tbl)return toast('Nothing to print','err');
     const w=window.open('','_blank');
-    w.document.write(`<html><head><title>${title} — THP-Ghana</title><style>
+    w.document.write(`<html><head><title>${esc(title)} — THP-Ghana</title><style>
       body{font-family:'Segoe UI',Arial,sans-serif;color:#1e293b;font-size:11px;padding:10mm}
-      h1{font-size:15px;color:#2D3592;border-bottom:3px solid #2D3592;padding-bottom:8px;margin:0 0 4px}
+      ${this._printBrandCSS()}
       .meta{font-size:9px;color:#64748b;margin-bottom:10px}
       table{width:100%;border-collapse:collapse;font-size:10px}
       th{background:#2D3592;color:#fff;padding:6px;text-align:left;font-size:9.5px}
@@ -3125,9 +3661,9 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       .hr-doc-chip{font-size:9px}
       @media print{.no-print{display:none}}
     </style></head><body>
-    <h1>The Hunger Project — Ghana · ${title}</h1>
-    <div class="meta">Generated ${new Date().toLocaleString('en-GB')} · by ${this.user.name}</div>
+    ${this._printBand(title,'Generated '+new Date().toLocaleString('en-GB')+' · by '+(this.user.name||''))}
     ${tbl.outerHTML}
+    ${this._printFoot()}
     <div class="no-print" style="margin-top:14px"><button onclick="window.print()" style="padding:8px 20px;background:#2D3592;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:600">🖨 Print</button>
     <button onclick="window.close()" style="padding:8px 20px;background:#ef4444;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:600;margin-left:8px">✕ Close</button></div>
     </body></html>`);
@@ -3138,7 +3674,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
      HR PHASE 2 — standalone modules
   ═══════════════════════════════════════════ */
   _uid(p){return p+Date.now().toString(36)+Math.random().toString(36).slice(2,6);}
-  _popStaffSel(elId,val){const el=$(elId);if(!el)return;el.innerHTML=Object.entries(this.staff).filter(([i,s])=>s.role!=='admin').sort((a,b)=>a[1].name.localeCompare(b[1].name)).map(([i,s])=>`<option value="${i}"${i===val?' selected':''}>${s.name} (${i})</option>`).join('');}
+  _popStaffSel(elId,val){const el=$(elId);if(!el)return;el.innerHTML=Object.entries(this.staff).filter(([i,s])=>s.role!=='admin').sort((a,b)=>a[1].name.localeCompare(b[1].name)).map(([i,s])=>`<option value="${i}"${i===val?' selected':''}>${esc(s.name)} (${i})</option>`).join('');}
   _sName(id){return this.staff[id]?.name||id;}
 
   /* ── HR Dashboard analytics ── */
@@ -3150,13 +3686,13 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const stops=items.map(it=>{const a=acc;acc+=it.n/total*100;return `${it.color} ${a.toFixed(2)}% ${acc.toFixed(2)}%`;}).join(',');
     const legend=items.map(it=>`<div style="display:flex;align-items:center;gap:.45rem;margin-bottom:.38rem;font-size:.76rem">
       <span style="width:10px;height:10px;border-radius:3px;background:${it.color};flex:0 0 auto"></span>
-      <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${it.label}</span>
+      <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(it.label)}</span>
       <span style="color:var(--text3);font-variant-numeric:tabular-nums">${it.n} · ${Math.round(it.n/total*100)}%</span></div>`).join('');
     return `<div style="display:flex;gap:1.2rem;align-items:center;flex-wrap:wrap">
       <div style="width:148px;height:148px;border-radius:50%;background:conic-gradient(${stops});flex:0 0 auto;position:relative;box-shadow:0 2px 10px rgba(0,0,0,.08)">
         <div style="position:absolute;inset:27%;background:var(--surf);border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center">
           <div style="font-size:1.35rem;font-weight:700;line-height:1">${total}</div>
-          <div style="font-size:.58rem;color:var(--text3);letter-spacing:.5px;text-transform:uppercase">${centreLabel||''}</div>
+          <div style="font-size:.72rem;color:var(--text3);letter-spacing:.5px;text-transform:uppercase">${centreLabel||''}</div>
         </div>
       </div>
       <div style="flex:1;min-width:160px">${legend}</div>
@@ -3206,8 +3742,8 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
         const av=ph?`<img src="${ph}" style="width:56px;height:56px;border-radius:50%;object-fit:cover;border:2px solid ${x.today?'var(--gold,#F5A623)':'var(--border)'}">`
           :`<div style="width:56px;height:56px;border-radius:50%;background:${x.s.color||'#2D3592'};color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:1.2rem;border:2px solid ${x.today?'var(--gold,#F5A623)':'transparent'}">${(x.s.name||'?')[0]}</div>`;
         return`<div style="text-align:center;width:110px">${av.replace('style="','style="margin:0 auto;display:block;')}
-          <div style="font-size:.76rem;font-weight:600;margin-top:.3rem">${x.s.name.split(' ')[0]} ${x.today?'🎉':''}</div>
-          <div style="font-size:.68rem;color:var(--text3)">${x.day} ${x.d.toLocaleString('en',{month:'short'})} · turns ${x.turns}</div></div>`;
+          <div style="font-size:.76rem;font-weight:600;margin-top:.3rem">${esc(x.s.name.split(' ')[0])} ${x.today?'🎉':''}</div>
+          <div style="font-size:.72rem;color:var(--text3)">${x.day} ${x.d.toLocaleString('en',{month:'short'})} · turns ${x.turns}</div></div>`;
       }).join(''):'<div style="color:var(--text3);font-size:.78rem">No birthdays this month (or no DOBs on file).</div>';
     }
     // Ratios
@@ -3251,7 +3787,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const file=inp.files[0];
     if(!file.type.startsWith('image/'))return toast('Images only','err');
     if(file.size>2*1024*1024)return toast('Image too large (max 2MB)','err');
-    $('hf-msg').innerHTML='<span style="color:var(--teal)">⏳ Uploading photo…</span>';
+    $('hf-msg').innerHTML='<span style="color:var(--teal-ink)">⏳ Uploading photo…</span>';
     try{
       const b64=await this._fileToBase64(file);
       const r=await API.gasPost({action:'uploadHRDoc',staffId:id,fileName:'photo_'+file.name,fileData:b64,mimeType:file.type});
@@ -3283,7 +3819,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     body.innerHTML=rows.map(r=>{
       const s=this.staff[r.id];
       const when=r.days===0?'<span class="c-flag green">🎉 Today!</span>':r.days<=14?`<span class="c-flag amber">${r.days}d</span>`:`<span class="c-flag none">${r.days}d</span>`;
-      return`<tr><td><strong>${s.name}</strong><br><span style="font-size:.72rem;color:var(--text3)">${r.id}</span></td><td style="font-size:.8rem">${s.unit||'—'}</td><td>${r.dob.getDate()} ${r.dob.toLocaleString('en',{month:'short'})}</td><td>${when}</td><td><button class="bsm bsm-navy" onclick="APP.editBirthday('${r.id}')">✏ Edit</button></td></tr>`;
+      return`<tr><td><strong>${esc(s.name)}</strong><br><span style="font-size:.72rem;color:var(--text3)">${r.id}</span></td><td style="font-size:.8rem">${esc(s.unit||'—')}</td><td>${r.dob.getDate()} ${r.dob.toLocaleString('en',{month:'short'})}</td><td>${when}</td><td><button class="bsm bsm-navy" onclick="APP.editBirthday('${r.id}')">✏ Edit</button></td></tr>`;
     }).join('');
   }
 
@@ -3294,7 +3830,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const rows=await API._get('announcements','order=created_at.desc&limit=50')||[];
     this._anns=rows;
     if(!rows.length){list.innerHTML='<div class="empty"><div class="empty-ico">📣</div>No announcements yet</div>';return;}
-    list.innerHTML=rows.map(a=>`<div class="ann-card"><h5>${a.title}</h5><div style="font-size:.8rem;white-space:pre-wrap">${a.body||''}</div><div class="ann-meta">${a.author||''} · ${String(a.created_at).slice(0,10)} <a href="#" onclick="APP.delAnnouncement('${a.id}','${p}');return false" style="color:var(--red);margin-left:.5rem">✕ delete</a></div></div>`).join('');
+    list.innerHTML=rows.map(a=>`<div class="ann-card"><h5>${esc(a.title)}</h5><div style="font-size:.8rem;white-space:pre-wrap">${esc(a.body||'')}</div><div class="ann-meta">${esc(a.author||'')} · ${String(a.created_at).slice(0,10)} <a href="#" onclick="APP.delAnnouncement('${a.id}','${p}');return false" style="color:var(--red);margin-left:.5rem">✕ delete</a></div></div>`).join('');
   }
   async postAnnouncement(p){
     const t=$(p+'ann-title').value.trim(),b=$(p+'ann-body').value.trim();
@@ -3315,10 +3851,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
   async delAnnouncement(id,p){
     const a=(this._anns||[]).find(x=>x.id===id);
     const t1=a?.title||'this announcement';
-    if(!confirm('Delete this announcement?\n\n'+t1))return;
-    const t=prompt('This cannot be undone.\n\nType DELETE to confirm removal of:\n'+t1);
-    if(t===null)return;
-    if(String(t).trim().toUpperCase()!=='DELETE')return toast('Not deleted — confirmation did not match','info');
+    if(!(await askConfirm('Delete for good?','Delete this announcement?\n\n'+t1+'\n\nThis cannot be undone.','Delete',{danger:true,typeToConfirm:'DELETE'})))return;
     await API._delete('announcements','id=eq.'+encodeURIComponent(id));
     this.audit('Announcement deleted','HR',t1,'');
     toast('Announcement deleted');
@@ -3333,7 +3866,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const rows=await API._get('org_documents','order=created_at.desc&limit=300')||[];
     this._orgDocs=rows;
     if(!rows.length){body.innerHTML='<tr><td colspan="6"><div class="empty"><div class="empty-ico">📁</div>No documents in the library yet — upload above</div></td></tr>';return;}
-    const isHR=this.user.id===HR_MANAGER_ID||this.user.role==='admin';
+    const isHR=this.can('hr');
     body.innerHTML=rows.map(d=>{
       const acc=d.access_level||'download';
       const visCell=isHR
@@ -3345,15 +3878,15 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
             <option value="download" ${acc==='download'?'selected':''}>View &amp; Download</option>
             <option value="view" ${acc==='view'?'selected':''}>View Only</option></select>`
         : `<span class="c-flag ${acc==='view'?'amber':'green'}">${acc==='view'?'View only':'Download'}</span>`;
-      return `<tr><td><a href="${d.url}" target="_blank" style="color:var(--teal);font-weight:600">📎 ${d.name}</a></td>
-        <td style="font-size:.8rem">${d.category||'General'}</td>
+      return `<tr><td><a href="${esc(d.url)}" target="_blank" style="color:var(--teal-ink);font-weight:600">📎 ${esc(d.name)}</a></td>
+        <td style="font-size:.8rem">${esc(d.category||'General')}</td>
         <td>${visCell}</td><td>${accCell}</td>
-        <td style="font-size:.76rem">${String(d.created_at).slice(0,10)}<br><span style="color:var(--text3);font-size:.68rem">${d.uploaded_by||''}</span></td>
+        <td style="font-size:.76rem">${String(d.created_at).slice(0,10)}<br><span style="color:var(--text3);font-size:.72rem">${d.uploaded_by||''}</span></td>
         <td>${isHR?`<button class="bsm" style="background:rgba(239,68,68,.12);color:var(--red)" onclick="APP.delOrgDoc('${d.id}')">🗑 Delete</button>`:''}</td></tr>`;
     }).join('');
   }
   async setOrgDocField(id,field,val){
-    if(this.user.id!==HR_MANAGER_ID&&this.user.role!=='admin')return toast('Only HR can change access','err');
+    if(!this.can('hr'))return toast('Only HR can change access','err');
     const r=await API._update('org_documents','id=eq.'+encodeURIComponent(id),{[field]:val});
     if(r!==null)toast('Access updated ✓');else toast('Update failed: '+(API.lastError||''),'err');
   }
@@ -3365,13 +3898,13 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     if(file.size>5*1024*1024)return toast('File too large (max 5MB)','err');
     this._odBusy=true;
     const mb=(file.size/1048576).toFixed(1);
-    msg.innerHTML='<span style="color:var(--teal)">⏳ Uploading '+mb+' MB to Drive — larger files can take 20-60 seconds…</span>';
+    msg.innerHTML='<span style="color:var(--teal-ink)">⏳ Uploading '+mb+' MB to Drive — larger files can take 20-60 seconds…</span>';
     try{
       const b64=await this._fileToBase64(file);
       const r=await API.gasPost({action:'uploadHRDoc',staffId:'ORG',fileName:file.name,fileData:b64,mimeType:file.type});
       if(!r)         {msg.innerHTML='<span style="color:var(--red)">No response from Google Drive. Check the Apps Script deployment.</span>';return;}
       if(!r.success) {msg.innerHTML='<span style="color:var(--red)">Drive upload failed: '+(r.error||'unknown')+'</span>';return;}
-      msg.innerHTML='<span style="color:var(--teal)">⏳ Saving to library…</span>';
+      msg.innerHTML='<span style="color:var(--teal-ink)">⏳ Saving to library…</span>';
       const ins=await API._upsert('org_documents',[{id:this._uid('OD'),name:file.name,url:r.fileUrl,category:$('m-od-cat').value,visibility:$('m-od-vis').value,access_level:$('m-od-acc').value,uploaded_by:this.user.name,created_at:new Date().toISOString()}]);
       if(!ins){msg.innerHTML='<span style="color:var(--red)">File reached Drive but the library record failed: '+(API.lastError||'unknown')+'</span>';return;}
       inp.value='';
@@ -3384,7 +3917,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
           if(vis==='staff')return true;
           if(vis==='managers')return st.role==='manager'||st.role==='country_leader';
           if(vis==='cl')return i===COUNTRY_LEADER_ID;
-          if(vis==='hr')return i===HR_MANAGER_ID||i===COUNTRY_LEADER_ID;
+          if(vis==='hr')return this._privHas(this._priv,'hr',i)||i===COUNTRY_LEADER_ID;
           return false;
         }).map(([i,st])=>({name:st.name,email:st.email,phone:st.phone||''}));
         if(recips.length){
@@ -3405,10 +3938,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
   }
   async delOrgDoc(id){
     const doc=(this._orgDocs||[]).find(d=>d.id===id);
-    if(!confirm('Delete this document from the library?\n\n'+(doc?.name||'')))return;
-    const t=prompt('This cannot be undone.\n\nType DELETE to confirm removal of:\n'+(doc?.name||''));
-    if(t===null)return;
-    if(String(t).trim().toUpperCase()!=='DELETE')return toast('Not deleted — confirmation did not match','info');
+    if(!(await askConfirm('Delete for good?','Delete this document from the library?\n\n'+(doc?.name||'')+'\n\nThis cannot be undone.','Delete',{danger:true,typeToConfirm:'DELETE'})))return;
     await API._delete('org_documents','id=eq.'+encodeURIComponent(id));
     this.audit('Library document deleted','Document',doc?.name||id,doc?.category||'');
     this.renderFileMgr('m-');
@@ -3418,15 +3948,15 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const allowed=['staff'];
     if(role==='manager'||role==='country_leader')allowed.push('managers');
     if(uid===COUNTRY_LEADER_ID)allowed.push('cl');
-    if(uid===HR_MANAGER_ID||role==='admin')allowed.push('managers','cl','hr');
+    if(this.can('hr'))allowed.push('managers','cl','hr');
     return [...new Set(allowed)];
   }
   _docRow(d){
     const acc=d.access_level||'download';
     const btn=acc==='view'
-      ? `<a href="${d.url}" target="_blank" class="bsm" style="text-decoration:none;background:var(--surf2);color:var(--text2);border:1px solid var(--border)">👁 View</a>`
-      : `<a href="${d.url}" target="_blank" class="bsm bsm-navy" style="text-decoration:none">⬇ Download</a>`;
-    return `<tr><td style="font-weight:600">📎 ${d.name}</td><td style="font-size:.8rem">${d.category||'General'}</td><td style="font-size:.78rem">${String(d.created_at).slice(0,10)}</td><td>${btn}</td></tr>`;
+      ? `<a href="${esc(d.url)}" target="_blank" class="bsm" style="text-decoration:none;background:var(--surf2);color:var(--text2);border:1px solid var(--border)">👁 View</a>`
+      : `<a href="${esc(d.url)}" target="_blank" class="bsm bsm-navy" style="text-decoration:none">⬇ Download</a>`;
+    return `<tr><td style="font-weight:600">📎 ${esc(d.name)}</td><td style="font-size:.8rem">${esc(d.category||'General')}</td><td style="font-size:.78rem">${String(d.created_at).slice(0,10)}</td><td>${btn}</td></tr>`;
   }
   async renderStaffDocs(){
     const body=$('st-docs-body');if(!body)return;
@@ -3479,11 +4009,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     try{
       const uid=this.user?.id;if(!uid)return;
       // Team: leave requests waiting on me
-      const isFinal=uid===COUNTRY_LEADER_ID||this._isActiveDelegate(uid);
-      const pending=this.leave.filter(l=>l.status==='Pending'&&(
-        (l.supervisorId===uid&&l.supervisorStatus==='Pending')||
-        (isFinal&&(l.supervisorStatus==='Approved'||l.supervisorStatus==='N/A')&&l.finalApproverStatus==='Pending')
-      )).length;
+      const pending=this._myLeaveQueue().length;
       this._setGrpBadge('badge-team',pending);
       // HR: contracts needing attention + incomplete staff files
 
@@ -3536,7 +4062,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     if(al){
       const anns=await API._get('announcements','order=created_at.desc&limit=5')||[];
       const seen=this._lastSeen('ann');
-      al.innerHTML=anns.length?anns.map(a=>`<div class="ann-card"><h5>${a.title}${String(a.created_at)>seen?'<span class="new-chip">NEW</span>':''}</h5><div style="font-size:.8rem;white-space:pre-wrap">${a.body||''}</div><div class="ann-meta">${a.author||''} · ${String(a.created_at).slice(0,10)}</div></div>`).join('')
+      al.innerHTML=anns.length?anns.map(a=>`<div class="ann-card"><h5>${esc(a.title)}${String(a.created_at)>seen?'<span class="new-chip">NEW</span>':''}</h5><div style="font-size:.8rem;white-space:pre-wrap">${esc(a.body||'')}</div><div class="ann-meta">${esc(a.author||'')} · ${String(a.created_at).slice(0,10)}</div></div>`).join('')
         :'<div style="color:var(--text3);font-size:.8rem">No announcements yet.</div>';
     }
     const fd=$('st-feed-docs');
@@ -3591,11 +4117,44 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
   /* ═══════════════════════════════════════════
      AUDIT TRAIL — records key actions
   ═══════════════════════════════════════════ */
+  /* Review item 37: audit entries are written by the server, which takes the
+     person's ID from their session, so a browser cannot fake "who did it".
+     Until sql/2026-12-review.sql is installed the old browser write is used. */
   async audit(action,category,target,detail){
+    const actorName=this._actorName();
     try{
-      await API._upsert('audit_log',[{id:this._uid('AU'),actor_id:this.user?.id||'',actor_name:this.user?.name||'System',
+      const sess=getSession();
+      if(sess&&this._auditRpc!==false){
+        const r=await API._rpc('app_audit_write',{p_id:sess.id,p_token:sess.token,p_action:action,
+          p_category:category||'General',p_target:target||'',p_detail:detail||'',p_operator:this._adminOperator||''});
+        if(r&&r.success){this._auditRpc=true;return;}
+        if(r===null&&/app_audit_write|function|does not exist|missing/i.test(API.lastError||''))this._auditRpc=false;
+      }
+      await API._upsert('audit_log',[{id:this._uid('AU'),actor_id:this.user?.id||'',actor_name:actorName,
         action,category:category||'General',target:target||'',detail:detail||'',created_at:new Date().toISOString()}]);
     }catch(e){}
+  }
+  /* Item 39 (interim): who is using the shared admin account */
+  _actorName(){
+    const n=this.user?.name||'System';
+    return this.user?.role==='admin'&&this._adminOperator?n+' ('+this._adminOperator+')':n;
+  }
+  async _askAdminOperator(){
+    let who='';
+    try{who=sessionStorage.getItem('thp_admin_operator')||'';}catch(e){}
+    while(!who){
+      who=await askText('Who is using the admin account?','Type your own name. It is added to everything you do in the audit trail, so changes can be traced to a person.',{okLabel:'Continue',required:true,placeholder:'Your full name'});
+      who=(who||'').trim();
+    }
+    this._adminOperator=who;
+    try{sessionStorage.setItem('thp_admin_operator',who);}catch(e){}
+    this.audit('Admin session started','Security','',who);
+    const b=$('ad-operator');if(b)b.textContent='Using admin: '+who;
+  }
+  openAdminAudit(e){
+    const panel=$('m-audit'),host=$('a-priv')?.parentElement;
+    if(panel&&host&&panel.parentElement!==host)host.appendChild(panel);
+    showPanel('m-audit','sb-admin',e);this.renderAudit();
   }
   async renderAudit(){
     const body=$('au-body');if(!body)return;
@@ -3603,18 +4162,19 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     let rows=await API._get('audit_log','order=created_at.desc&limit=400')||[];
     const cat=$('au-cat')?.value||'',q=($('au-search')?.value||'').trim().toLowerCase();
     if(cat)rows=rows.filter(r=>r.category===cat);
+    if($('au-verified')?.checked)rows=rows.filter(r=>r.verified===true);
     if(q)rows=rows.filter(r=>[r.actor_name,r.action,r.target,r.detail].join(' ').toLowerCase().includes(q));
     this._auditRows=rows;
     if(!rows.length){body.innerHTML='<tr><td colspan="6"><div class="empty"><div class="empty-ico">🛡</div>No activity recorded yet</div></td></tr>';return;}
     const cc={Auth:'none',Leave:'amber',Staff:'none',HR:'green',Payroll:'amber',Document:'none',Security:'red'};
     body.innerHTML=rows.map(r=>{
       const d=new Date(r.created_at);
-      return `<tr class="au-row"><td style="white-space:nowrap">${d.toLocaleDateString('en-GB',{day:'2-digit',month:'short'})}<br><span style="font-size:.68rem;color:var(--text3)">${d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</span></td>
-        <td><strong>${r.actor_name||'—'}</strong></td>
-        <td>${r.action||''}</td>
-        <td><span class="c-flag ${cc[r.category]||'none'}">${r.category||'General'}</span></td>
-        <td>${r.target||'—'}</td>
-        <td style="color:var(--text2)">${r.detail||''}</td></tr>`;
+      return `<tr class="au-row"><td style="white-space:nowrap">${d.toLocaleDateString('en-GB',{day:'2-digit',month:'short'})}<br><span style="font-size:.72rem;color:var(--text3)">${d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</span></td>
+        <td><strong>${esc(r.actor_name||'—')}</strong>${r.verified===true?' <span title="Written by the server" style="color:var(--green)">✔</span>':''}</td>
+        <td>${esc(r.action||'')}</td>
+        <td><span class="c-flag ${cc[r.category]||'none'}">${esc(r.category||'General')}</span></td>
+        <td>${esc(r.target||'—')}</td>
+        <td style="color:var(--text2)">${esc(r.detail||'')}</td></tr>`;
     }).join('');
   }
   exportAudit(){
@@ -3754,7 +4314,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     // vacancy filter dropdown
     const fsel=$('m-rc-filter');
     const cur=fsel?.value||'';
-    if(fsel)fsel.innerHTML='<option value="">All Vacancies</option>'+vacs.map(v=>`<option value="${v.id}" ${v.id===cur?'selected':''}>${v.position}</option>`).join('');
+    if(fsel)fsel.innerHTML='<option value="">All Vacancies</option>'+vacs.map(v=>`<option value="${v.id}" ${v.id===cur?'selected':''}>${esc(v.position)}</option>`).join('');
     const fApps=cur?apps.filter(a=>a.vacancy_id===cur):apps;
     // pipeline counters
     const pipe=$('m-rc-pipe');
@@ -3769,8 +4329,8 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       const n=apps.filter(a=>a.vacancy_id===v.id).length;
       const closing=v.closing_date?String(v.closing_date).slice(0,10):'—';
       const late=v.closing_date&&String(v.closing_date).slice(0,10)<new Date().toISOString().slice(0,10)&&['Open','Interviewing'].includes(v.status);
-      return `<tr><td><strong>${v.position}</strong>${v.description?`<br><span style="font-size:.68rem;color:var(--text3)">${String(v.description).slice(0,60)}${v.description.length>60?'…':''}</span>`:''}</td>
-        <td style="font-size:.8rem">${v.unit||'—'}</td><td style="font-size:.78rem">${v.employ_type||'—'}</td>
+      return `<tr><td><strong>${esc(v.position)}</strong>${v.description?`<br><span style="font-size:.72rem;color:var(--text3)">${String(v.description).slice(0,60)}${v.description.length>60?'…':''}</span>`:''}</td>
+        <td style="font-size:.8rem">${esc(v.unit||'—')}</td><td style="font-size:.78rem">${esc(v.employ_type||'—')}</td>
         <td>${v.openings||1}</td><td>${this._rcVacFlag(v.status)}</td>
         <td style="font-size:.78rem">${closing}${late?' <span class="c-flag red">past</span>':''}</td>
         <td><strong>${n}</strong></td>
@@ -3779,11 +4339,11 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     // candidates
     if(ab)ab.innerHTML=fApps.length?fApps.map(a=>{
       const v=vmap[a.vacancy_id];
-      return `<tr><td><strong>${a.name}</strong></td>
+      return `<tr><td><strong>${esc(a.name)}</strong></td>
         <td style="font-size:.8rem">${v?v.position:'—'}</td>
-        <td style="font-size:.74rem">${a.email||''}${a.email&&a.phone?'<br>':''}${a.phone||''}</td>
+        <td style="font-size:.74rem">${esc(a.email||'')}${a.email&&a.phone?'<br>':''}${esc(a.phone||'')}</td>
         <td>${this._rcStageFlag(a.stage)}</td><td>${this._stars(a.rating)}</td>
-        <td>${a.cv_url?`<a href="${a.cv_url}" target="_blank" style="color:var(--teal)">📎 CV</a>`:'—'}</td>
+        <td>${a.cv_url?`<a href="${a.cv_url}" target="_blank" style="color:var(--teal-ink)">📎 CV</a>`:'—'}</td>
         <td style="font-size:.76rem">${a.applied_date?String(a.applied_date).slice(0,10):'—'}</td>
         <td><button class="bsm bsm-navy" onclick="APP.openApplicantModal('${a.id}')">✏</button></td></tr>`;
     }).join(''):'<tr><td colspan="8"><div class="empty"><div class="empty-ico">👤</div>No candidates yet</div></td></tr>';
@@ -3802,7 +4362,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     if($('vc-jd'))$('vc-jd').value=v?.description||'';
     const mgrs=Object.entries(this.staff).filter(([i,s])=>s.role==='manager'||s.role==='country_leader')
       .sort((a,b)=>a[1].name.localeCompare(b[1].name));
-    $('vc-manager').innerHTML='<option value="">— Not set —</option>'+mgrs.map(([i,s])=>`<option value="${i}" ${v?.hiring_manager===i?'selected':''}>${s.name}</option>`).join('');
+    $('vc-manager').innerHTML='<option value="">— Not set —</option>'+mgrs.map(([i,s])=>`<option value="${i}" ${v?.hiring_manager===i?'selected':''}>${esc(s.name)}</option>`).join('');
     $('vc-msg').textContent='';
     $('vacancy-modal').classList.add('open');
   }
@@ -3810,7 +4370,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const pos=$('vc-position').value.trim();
     if(!pos)return $('vc-msg').innerHTML='<span style="color:var(--red)">Position title is required.</span>';
     const id=$('vc-id').value||this._uid('VAC');
-    $('vc-msg').innerHTML='<span style="color:var(--teal)">⏳ Saving…</span>';
+    $('vc-msg').innerHTML='<span style="color:var(--teal-ink)">⏳ Saving…</span>';
     const r=await API._upsert('recruitment_vacancies',[{id,position:pos,unit:$('vc-unit').value.trim(),
       employ_type:$('vc-type').value,openings:+$('vc-openings').value||1,status:$('vc-status').value,
       hiring_manager:$('vc-manager').value,posted_date:$('vc-posted').value||null,
@@ -3824,7 +4384,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const vacs=this._vacs||[];
     if(!vacs.length&&!a)return toast('Create a vacancy first','err');
     $('ap-id').value=a?.id||'';
-    $('ap-vacancy').innerHTML=vacs.map(v=>`<option value="${v.id}" ${a?.vacancy_id===v.id?'selected':''}>${v.position} (${v.unit||''})</option>`).join('');
+    $('ap-vacancy').innerHTML=vacs.map(v=>`<option value="${v.id}" ${a?.vacancy_id===v.id?'selected':''}>${esc(v.position)} (${esc(v.unit||'')})</option>`).join('');
     $('ap-name').value=a?.name||'';
     $('ap-email').value=a?.email||'';
     $('ap-phone').value=a?.phone||'';
@@ -3842,7 +4402,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     if(!inp?.files?.length)return toast('Choose a file first','err');
     const file=inp.files[0];
     if(file.size>5*1024*1024)return toast('File too large (max 5MB)','err');
-    msg.innerHTML='<span style="color:var(--teal)">⏳ Uploading CV…</span>';
+    msg.innerHTML='<span style="color:var(--teal-ink)">⏳ Uploading CV…</span>';
     try{
       const b64=await this._fileToBase64(file);
       const nm=($('ap-name').value.trim()||'candidate').replace(/[^a-z0-9]/gi,'_');
@@ -3859,7 +4419,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const nm=$('ap-name').value.trim();
     if(!nm)return $('ap-msg').innerHTML='<span style="color:var(--red)">Candidate name is required.</span>';
     const id=$('ap-id').value||this._uid('APP');
-    $('ap-msg').innerHTML='<span style="color:var(--teal)">⏳ Saving…</span>';
+    $('ap-msg').innerHTML='<span style="color:var(--teal-ink)">⏳ Saving…</span>';
     const r=await API._upsert('recruitment_applicants',[{id,vacancy_id:$('ap-vacancy').value,name:nm,
       email:$('ap-email').value.trim(),phone:$('ap-phone').value.trim(),stage:$('ap-stage').value,
       rating:+$('ap-rating').value||0,cv_url:$('ap-cv-url').value,notes:$('ap-notes').value.trim(),
@@ -3884,7 +4444,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
         const avg=rs.length?rs.reduce((a,b)=>a+b,0)/rs.length:0;
         return t+avg*(+x.weight||0)/100;},0);
       const done=r.status!=='Draft';
-      return `<tr><td><strong>${r.period||'—'}</strong></td><td style="font-size:.8rem">${r.review_type||'Annual'}</td>
+      return `<tr><td><strong>${esc(r.period||'—')}</strong></td><td style="font-size:.8rem">${esc(r.review_type||'Annual')}</td>
         <td style="font-size:.8rem">${this._sName(r.line_manager)||'—'}</td>
         <td>${selfScore.toFixed(2)} / 5</td>
         <td><span class="c-flag ${sc[r.status]||'none'}">${r.status||'Draft'}</span></td>
@@ -3902,7 +4462,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       .sort((a,b)=>a[1].name.localeCompare(b[1].name));
     const pick=r?.line_manager||me.supervisor||'';
     $('ma-mgr').innerHTML='<option value="">— Select your supervisor —</option>'+
-      mgrs.map(([i,s])=>`<option value="${i}" ${pick===i?'selected':''}>${s.name} — ${s.unit||''}</option>`).join('');
+      mgrs.map(([i,s])=>`<option value="${i}" ${pick===i?'selected':''}>${esc(s.name)} — ${esc(s.unit||'')}</option>`).join('');
     $('ma-comment').value=r?.emp_comment||'';
     if($('ma-overall'))$('ma-overall').value=r?.self_overall||0;
     if($('ma-career'))$('ma-career').value=r?.career_goals||'';
@@ -3918,10 +4478,10 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     el.innerHTML=this._myKpas.map((k,i)=>`
       <div class="kpa-box">
         <div class="kpa-hd"><span style="font-size:.72rem;color:var(--text3);font-weight:700">KPA ${i+1}</span>
-          <strong style="flex:1">${k.name||''}</strong>
+          <strong style="flex:1">${esc(k.name||'')}</strong>
           <span style="font-size:.74rem;color:var(--text2)">${k.weight||0}%</span></div>
         ${(k.kpis||[]).map((x,j)=>`<div class="kpi-row">
-          <input class="fi ki" value="${x.kpi||''}" placeholder="What did you deliver?" oninput="APP._myKpiSet(${i},${j},'kpi',this.value)">
+          <input class="fi ki" value="${esc(x.kpi||'')}" placeholder="What did you deliver?" oninput="APP._myKpiSet(${i},${j},'kpi',this.value)">
           <input class="fi kr" type="number" min="0" max="5" step="0.5" value="${x.self||0}" title="Your rating" oninput="APP._myKpiSet(${i},${j},'self',this.value)">
           <button class="bsm" style="background:var(--surf);border:1px solid var(--border);color:var(--text2)" onclick="APP._myDelKPI(${i},${j})">✕</button>
         </div>`).join('')}
@@ -3945,11 +4505,11 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const filled=this._myKpas.some(k=>(k.kpis||[]).some(x=>(+x.self||0)>0));
     if(!filled)return $('ma-msg').innerHTML='<span style="color:var(--red)">Please rate yourself on at least one item.</span>';
     if(!+($('ma-overall')?.value||0))return $('ma-msg').innerHTML='<span style="color:var(--red)">Select your overall self-assessment under Final Assessment.</span>';
-    if(!confirm('Submit your self-assessment to '+this._sName(mgr)+'?\n\nYou will not be able to edit it afterwards.'))return;
+    if(!(await askConfirm('Please confirm','Submit your self-assessment to '+this._sName(mgr)+'?\n\nYou will not be able to edit it afterwards.')))return;
     const score=this._renderMyKPAs();
     const id=$('ma-id').value||this._uid('APR');
     const me=this.staff[this.user.id]||{};
-    $('ma-msg').innerHTML='<span style="color:var(--teal)">⏳ Submitting…</span>';
+    $('ma-msg').innerHTML='<span style="color:var(--teal-ink)">⏳ Submitting…</span>';
     const r=await API._upsert('performance_appraisals',[{id,staff_id:this.user.id,period:$('ma-period').value.trim(),
       review_type:$('ma-type').value,review_date:new Date().toISOString().slice(0,10),
       job_title:'',department:me.unit||'',location:'',line_manager:mgr,
@@ -3994,8 +4554,8 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     body.innerHTML=rows.map(r=>{
       const score=(+r.final_score||0).toFixed(2);
       const band=score>=4.5?'green':score>=3?'green':score>=2?'amber':'red';
-      return `<tr><td><strong>${this._sName(r.staff_id)}</strong><br><span style="font-size:.7rem;color:var(--text3)">${r.job_title||''}</span></td>
-        <td style="font-size:.8rem">${r.period||'—'}</td><td style="font-size:.78rem">${r.review_type||'Annual'}</td>
+      return `<tr><td><strong>${esc(this._sName(r.staff_id))}</strong><br><span style="font-size:.72rem;color:var(--text3)">${esc(r.job_title||'')}</span></td>
+        <td style="font-size:.8rem">${esc(r.period||'—')}</td><td style="font-size:.78rem">${esc(r.review_type||'Annual')}</td>
         <td><strong>${score}</strong> / 5</td>
         <td><span class="c-flag ${band}">${this._ratingWord(score)}</span></td>
         <td><span class="c-flag ${sc[r.status]||'none'}">${r.status||'Draft'}</span>${r.ack_by_staff?' ✔':''}</td>
@@ -4008,7 +4568,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const r=id?(this._perfRows||[]).find(x=>x.id===id):null;
     this._popStaffSel('pf-staff',r?.staff_id);
     const mgrs=Object.entries(this.staff).filter(([i,s])=>s.role==='manager'||s.role==='country_leader').sort((a,b)=>a[1].name.localeCompare(b[1].name));
-    $('pf-mgr').innerHTML='<option value="">— Not set —</option>'+mgrs.map(([i,s])=>`<option value="${i}" ${r?.line_manager===i?'selected':''}>${s.name}</option>`).join('');
+    $('pf-mgr').innerHTML='<option value="">— Not set —</option>'+mgrs.map(([i,s])=>`<option value="${i}" ${r?.line_manager===i?'selected':''}>${esc(s.name)}</option>`).join('');
     $('pf-id').value=r?.id||'';
     $('pf-type').value=r?.review_type||'Annual';
     $('pf-period').value=r?.period||(new Date().getFullYear()+' Annual');
@@ -4041,19 +4601,19 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       <div class="kpa-box">
         <div class="kpa-hd">
           <span style="font-size:.72rem;color:var(--text3);font-weight:700">KPA ${i+1}</span>
-          <input class="fi kn" value="${k.name||''}" placeholder="KPA name" oninput="APP._kpaSet(${i},'name',this.value)">
+          <input class="fi kn" value="${esc(k.name||'')}" placeholder="KPA name" oninput="APP._kpaSet(${i},'name',this.value)">
           <input class="fi kw" type="number" min="0" max="100" value="${k.weight||0}" oninput="APP._kpaSet(${i},'weight',this.value)"> <span style="font-size:.74rem;color:var(--text2)">% weight</span>
           <button class="bsm" style="background:rgba(239,68,68,.12);color:var(--red)" onclick="APP.delKPA(${i})">✕</button>
         </div>
         ${(k.kpis||[]).map((x,j)=>`<div class="kpi-row">
-          <input class="fi ki" value="${x.kpi||''}" placeholder="KPI" oninput="APP._kpiSet(${i},${j},'kpi',this.value)">
-          <input class="fi ks" value="${x.standard||''}" placeholder="Quality standard" oninput="APP._kpiSet(${i},${j},'standard',this.value)">
+          <input class="fi ki" value="${esc(x.kpi||'')}" placeholder="KPI" oninput="APP._kpiSet(${i},${j},'kpi',this.value)">
+          <input class="fi ks" value="${esc(x.standard||'')}" placeholder="Quality standard" oninput="APP._kpiSet(${i},${j},'standard',this.value)">
           <input class="fi kr" type="number" min="0" max="5" step="0.5" value="${x.self||0}" title="Self rating" oninput="APP._kpiSet(${i},${j},'self',this.value)">
           <input class="fi kr" type="number" min="0" max="5" step="0.5" value="${x.mgr||0}" title="Manager rating" oninput="APP._kpiSet(${i},${j},'mgr',this.value)">
           <button class="bsm" style="background:var(--surf);border:1px solid var(--border);color:var(--text2)" onclick="APP.delKPI(${i},${j})">✕</button>
         </div>`).join('')}
         <button class="bsm" style="background:var(--surf);border:1px solid var(--border);color:var(--text2);margin:.2rem 0 .4rem" onclick="APP.addKPI(${i})">＋ KPI</button>
-        <input class="fi" value="${k.commentary||''}" placeholder="Commentary" oninput="APP._kpaSet(${i},'commentary',this.value)">
+        <input class="fi" value="${esc(k.commentary||'')}" placeholder="Commentary" oninput="APP._kpaSet(${i},'commentary',this.value)">
         <div class="kpa-avg">Average rating: <strong>${this._kpaAvg(k).toFixed(2)}</strong> · Weighted: <strong>${(this._kpaAvg(k)*(+k.weight||0)/100).toFixed(3)}</strong></div>
       </div>`).join('');
     this._pfTotals();
@@ -4085,7 +4645,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const {w,score}=this._pfTotals();
     if(Math.abs(w-100)>0.01)return $('pf-msg').innerHTML='<span style="color:var(--red)">KPA weightings must total 100% (currently '+w+'%).</span>';
     const id=$('pf-id').value||this._uid('APR');
-    $('pf-msg').innerHTML='<span style="color:var(--teal)">⏳ Saving…</span>';
+    $('pf-msg').innerHTML='<span style="color:var(--teal-ink)">⏳ Saving…</span>';
     const r=await API._upsert('performance_appraisals',[{id,staff_id:staff,period:$('pf-period').value.trim(),
       review_type:$('pf-type').value,review_date:$('pf-date').value||null,job_title:$('pf-job').value.trim(),
       department:$('pf-dept').value.trim(),location:$('pf-loc').value.trim(),
@@ -4102,13 +4662,13 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const {score}=this._pfTotals();
     const nm=this._sName($('pf-staff').value);
     const rows=this._kpas.map((k,i)=>`
-      <tr><td colspan="6" style="background:#eef1ff;font-weight:bold">KPA ${i+1}: ${k.name||''} — weighting ${k.weight||0}%</td></tr>
+      <tr><td colspan="6" style="background:#eef1ff;font-weight:bold">KPA ${i+1}: ${esc(k.name||'')} — weighting ${k.weight||0}%</td></tr>
       <tr class="hd"><th>KPI</th><th>Quality Standard</th><th>Self (1-5)</th><th>Manager (1-5)</th><th>Final Avg</th><th>Weighted</th></tr>
       ${(k.kpis||[]).map(x=>{const f=(+x.self&&+x.mgr)?((+x.self+ +x.mgr)/2):(+x.mgr|| +x.self||0);
-        return `<tr><td>${x.kpi||''}</td><td>${x.standard||''}</td><td>${x.self||0}</td><td>${x.mgr||0}</td><td>${f.toFixed(2)}</td><td></td></tr>`;}).join('')}
-      <tr><td colspan="4" style="font-style:italic">Commentary: ${k.commentary||'—'}</td><td><strong>${this._kpaAvg(k).toFixed(2)}</strong></td><td><strong>${(this._kpaAvg(k)*(+k.weight||0)/100).toFixed(3)}</strong></td></tr>`).join('');
+        return `<tr><td>${esc(x.kpi||'')}</td><td>${esc(x.standard||'')}</td><td>${x.self||0}</td><td>${x.mgr||0}</td><td>${f.toFixed(2)}</td><td></td></tr>`;}).join('')}
+      <tr><td colspan="4" style="font-style:italic">Commentary: ${esc(k.commentary||'—')}</td><td><strong>${this._kpaAvg(k).toFixed(2)}</strong></td><td><strong>${(this._kpaAvg(k)*(+k.weight||0)/100).toFixed(3)}</strong></td></tr>`).join('');
     const w=window.open('','_blank');
-    w.document.write(`<html><head><meta charset="UTF-8"><title>Appraisal — ${nm}</title><style>
+    w.document.write(`<html><head><meta charset="UTF-8"><title>Appraisal — ${esc(nm)}</title><style>
       body{font-family:Arial,sans-serif;font-size:11px;color:#1e293b;padding:14mm}
       h1{font-size:15px;color:#2D3592;border-bottom:3px solid #2D3592;padding-bottom:7px;margin:0 0 4px}
       .meta{font-size:10px;color:#555;margin-bottom:12px}
@@ -4120,7 +4680,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       .sig div{flex:1;border-top:1px solid #777;padding-top:5px;font-size:10px}
       </style></head><body>
       <h1>The Hunger Project — Ghana · Annual Performance Review</h1>
-      <div class="meta"><strong>${nm}</strong> · ${$('pf-job').value||''} · ${$('pf-dept').value||''} · ${$('pf-loc').value||''}<br>
+      <div class="meta"><strong>${esc(nm)}</strong> · ${esc($('pf-job').value||'')} · ${esc($('pf-dept').value||'')} · ${esc($('pf-loc').value||'')}<br>
         Period: ${$('pf-period').value||''} · Type: ${$('pf-type').value} · Review date: ${$('pf-date').value||''}<br>
         Line manager: ${this._sName($('pf-mgr').value)||'—'}</div>
       <table>${rows}</table>
@@ -4145,7 +4705,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     body.innerHTML=rows.map(r=>{
       const exp=r.expiry_date?String(r.expiry_date).slice(0,10):'';
       const expFlag=exp?(exp<today?`<span class="c-flag red">Expired ${exp}</span>`:`<span class="c-flag ${exp<new Date(Date.now()+60*86400000).toISOString().slice(0,10)?'amber':'green'}">${exp}</span>`):'—';
-      return`<tr><td><strong>${this._sName(r.staff_id)}</strong></td><td style="font-size:.8rem">${r.course||'—'}</td><td style="font-size:.78rem">${r.provider||'—'}</td><td style="font-size:.78rem">${r.completed_date?String(r.completed_date).slice(0,10):'—'}</td><td>${expFlag}</td><td>${r.certificate_url?`<a href="${r.certificate_url}" target="_blank" style="color:var(--teal)">📎 View</a>`:'—'}</td><td><button class="bsm bsm-navy" onclick="APP.openTrainModal('${r.id}')">✏</button></td></tr>`;
+      return`<tr><td><strong>${esc(this._sName(r.staff_id))}</strong></td><td style="font-size:.8rem">${esc(r.course||'—')}</td><td style="font-size:.78rem">${esc(r.provider||'—')}</td><td style="font-size:.78rem">${r.completed_date?String(r.completed_date).slice(0,10):'—'}</td><td>${expFlag}</td><td>${r.certificate_url?`<a href="${r.certificate_url}" target="_blank" style="color:var(--teal-ink)">📎 View</a>`:'—'}</td><td><button class="bsm bsm-navy" onclick="APP.openTrainModal('${r.id}')">✏</button></td></tr>`;
     }).join('');
   }
   openTrainModal(id){
@@ -4178,7 +4738,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     if(!rows.length){body.innerHTML='<tr><td colspan="7"><div class="empty"><div class="empty-ico">⚖</div>No cases recorded</div></td></tr>';return;}
     body.innerHTML=rows.map(r=>{
       const st=r.status==='Closed'?'<span class="c-flag green">Closed</span>':r.status==='Under Review'?'<span class="c-flag amber">Under Review</span>':'<span class="c-flag red">Open</span>';
-      return`<tr><td><strong>${this._sName(r.staff_id)}</strong></td><td style="font-size:.8rem">${r.case_type||'—'}</td><td style="font-size:.78rem">${r.opened_date?String(r.opened_date).slice(0,10):'—'}</td><td>${st}</td><td style="font-size:.74rem;color:var(--text2)">${r.summary||'—'}</td><td style="font-size:.74rem;color:var(--text2)">${r.outcome||'—'}</td><td><button class="bsm bsm-navy" onclick="APP.openCaseModal('${r.id}')">✏</button></td></tr>`;
+      return`<tr><td><strong>${esc(this._sName(r.staff_id))}</strong></td><td style="font-size:.8rem">${esc(r.case_type||'—')}</td><td style="font-size:.78rem">${r.opened_date?String(r.opened_date).slice(0,10):'—'}</td><td>${st}</td><td style="font-size:.74rem;color:var(--text2)">${esc(r.summary||'—')}</td><td style="font-size:.74rem;color:var(--text2)">${esc(r.outcome||'—')}</td><td><button class="bsm bsm-navy" onclick="APP.openCaseModal('${r.id}')">✏</button></td></tr>`;
     }).join('');
   }
   openCaseModal(id){
@@ -4209,7 +4769,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const staff=$('cs-staff').value;
     if(!staff)return $('cs-msg').innerHTML='<span style="color:var(--red)">Select the staff member.</span>';
     const id=$('cs-id').value||this._uid('CS');
-    $('cs-msg').innerHTML='<span style="color:var(--teal)">⏳ Saving…</span>';
+    $('cs-msg').innerHTML='<span style="color:var(--teal-ink)">⏳ Saving…</span>';
     const r=await API.secureSave('hr_cases',[{id,staff_id:staff,case_ref:$('cs-ref').value,
       case_type:$('cs-type').value,severity:$('cs-sev').value,status:$('cs-status').value,
       raised_by:$('cs-raised').value.trim(),
@@ -4244,7 +4804,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       const m=mgrOf(i);
       return parent===''?(!m||!this.staff[m]||m===i):m===parent;
     }).sort((a,b)=>orderOf(a[0])-orderOf(b[0])||a[1].name.localeCompare(b[1].name));
-    const isHR=this.user.id===HR_MANAGER_ID||this.user.role==='admin';
+    const isHR=this.can('hr');
     const seen=new Set();
     const node=([id,st],lvl)=>{
       if(seen.has(id))return'';           // guard against circular reporting
@@ -4256,7 +4816,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       return `<li class="oc-lvl-${lvl}"><div class="oc-node">
           ${isHR?`<button class="oc-edit" title="Edit position" onclick="APP.openOrgModal('${id}')">✏</button>`:''}
           ${av}
-          <div class="oc-name">${st.name}</div>
+          <div class="oc-name">${esc(st.name)}</div>
           <div class="oc-title">${titleOf(id)}</div>
           <div class="oc-unit">${id}</div>
         </div>${ch.length?`<ul>${ch.map(c=>node(c,lvl+1)).join('')}</ul>`:''}</li>`;
@@ -4281,7 +4841,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const cur=o.reports_to!==undefined&&o.reports_to!==null?o.reports_to:(st.supervisor||'');
     const opts=Object.entries(this.staff).filter(([i,s])=>s.role!=='admin'&&i!==id)
       .sort((a,b)=>a[1].name.localeCompare(b[1].name))
-      .map(([i,s])=>`<option value="${i}" ${i===cur?'selected':''}>${s.name} (${s.unit||''})</option>`).join('');
+      .map(([i,s])=>`<option value="${i}" ${i===cur?'selected':''}>${esc(s.name)} (${esc(s.unit||'')})</option>`).join('');
     $('og-reports').innerHTML=`<option value="" ${!cur?'selected':''}>— Top level (no manager) —</option>`+opts;
     $('og-title').value=o.title||st.unit||'';
     $('og-order').value=o.sort_order??100;
@@ -4301,7 +4861,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       cur=(o&&o.reports_to!==undefined&&o.reports_to!==null)?o.reports_to:(this.staff[cur]?.supervisor||'');
       hops++;
     }
-    $('og-msg').innerHTML='<span style="color:var(--teal)">⏳ Saving…</span>';
+    $('og-msg').innerHTML='<span style="color:var(--teal-ink)">⏳ Saving…</span>';
     const r=await API._upsert('org_chart',[{staff_id:id,reports_to:reports,title:$('og-title').value.trim(),
       sort_order:parseInt($('og-order').value)||100,updated_at:new Date().toISOString()}]);
     if(r){closeModal('org-modal');toast('Organogram updated ✓');this.renderOrgChart('m-');}
@@ -4323,7 +4883,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       h1{font-size:15px;color:#2D3592;border-bottom:3px solid #2D3592;padding-bottom:8px}
       .meta{font-size:9px;color:#64748b;margin-bottom:14px}</style></head>
       <body data-theme="light"><h1>The Hunger Project — Ghana · Organogram</h1>
-      <div class="meta">Generated ${new Date().toLocaleString('en-GB')} · by ${this.user.name}</div>
+      <div class="meta">Generated ${new Date().toLocaleString('en-GB')} · by ${esc(this.user.name)}</div>
       <div class="oc-wrap">${tree.innerHTML}</div>
       <div class="no-print" style="margin-top:16px"><button onclick="window.print()" style="padding:8px 20px;background:#2D3592;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:600">🖨 Print</button></div>
       </body></html>`);
@@ -4428,13 +4988,13 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     this._payCalc=[];
     body.innerHTML=list.map(([id,s])=>{
       const ps=payMap[id];
-      if(!ps||!+ps.basic)return`<tr><td><strong>${s.name}</strong><br><span style="font-size:.72rem;color:var(--text3)">${id}</span></td><td colspan="8" style="color:var(--text3);font-size:.78rem">No salary set</td><td><button class="bsm bsm-navy" onclick="APP.openPayModal('${id}')">✏ Setup</button></td></tr>`;
+      if(!ps||!+ps.basic)return`<tr><td><strong>${esc(s.name)}</strong><br><span style="font-size:.72rem;color:var(--text3)">${id}</span></td><td colspan="8" style="color:var(--text3);font-size:.78rem">No salary set</td><td><button class="bsm bsm-navy" onclick="APP.openPayModal('${id}')">✏ Setup</button></td></tr>`;
       const c=this._calcPay(ps,S);
       Object.keys(tot).forEach(k=>tot[k]+=c[k]);
       let alloc=[];try{alloc=JSON.parse(ps.cost_allocation||'[]');}catch(e){}
       let allowList=[];try{allowList=JSON.parse(ps.allowances||'[]');}catch(e){}
       this._payCalc.push({id,name:s.name,unit:s.unit,email:s.email||'',designation:ps.designation||'',...c,basic:+ps.basic,alloc,allowances:allowList});
-      return`<tr><td><strong>${s.name}</strong><br><span style="font-size:.72rem;color:var(--text3)">${id}</span></td><td>${this._ghs(ps.basic)}</td><td style="font-size:.72rem">${c.allowStr}</td><td>${this._ghs(c.gross)}</td><td>${this._ghs(c.ssnitEmp)}</td><td>${this._ghs(c.tier3)}</td><td>${this._ghs(c.paye)}</td><td><strong>${this._ghs(c.net)}</strong></td><td>${this._ghs(c.cost)}</td><td><button class="bsm bsm-navy" onclick="APP.openPayModal('${id}')">✏</button></td></tr>`;
+      return`<tr><td><strong>${esc(s.name)}</strong><br><span style="font-size:.72rem;color:var(--text3)">${id}</span></td><td>${this._ghs(ps.basic)}</td><td style="font-size:.72rem">${c.allowStr}</td><td>${this._ghs(c.gross)}</td><td>${this._ghs(c.ssnitEmp)}</td><td>${this._ghs(c.tier3)}</td><td>${this._ghs(c.paye)}</td><td><strong>${this._ghs(c.net)}</strong></td><td>${this._ghs(c.cost)}</td><td><button class="bsm bsm-navy" onclick="APP.openPayModal('${id}')">✏</button></td></tr>`;
     }).join('');
     const sm=$(p+'pay-summary');
     if(sm)sm.innerHTML=`<div class="cs-box"><div class="cs-num" style="font-size:1rem">${this._ghs(tot.gross)}</div><div class="cs-lbl">Gross</div></div>
@@ -4600,28 +5160,28 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const dupes=Object.entries(byEmail).filter(([e,names])=>names.length>1);
     if(dupes.length){
       const detail=dupes.map(([e,names])=>'• '+e+'  →  '+names.join(' AND ')).join('\n');
-      alert('PAYSLIPS NOT SENT\n\nThese staff share the same email address, so one would receive '
+      await showInfoBox('Payslips not sent',esc('These staff share the same email address, so one would receive '
         +'another person\'s payslip:\n\n'+detail
-        +'\n\nPlease correct the email addresses in Staff records, then try again.');
+        +'\n\nPlease correct the email addresses in Staff records, then try again.').replace(/\n/g,'<br>'));
       this.audit('Payslip send blocked — duplicate emails','Payroll',month,detail.replace(/\n/g,' | '));
       return;
     }
     // Warn if an address does not look valid
     const bad=withEmail.filter(r=>!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(r.email.trim()));
-    if(bad.length&&!confirm('These addresses do not look valid:\n\n'
+    if(bad.length&&!(await askConfirm('Check email addresses','These addresses do not look valid:\n\n'
       +bad.map(r=>'• '+r.name+' — '+r.email).join('\n')
-      +'\n\nSend anyway?'))return;
+      +'\n\nSend anyway?','Send anyway')))return;
     if(!withEmail.length)return toast('No staff have email addresses on file','err');
-    if(!confirm('Release payslips for '+month+'?\n\n'+withEmail.length+' staff will be notified by email that their payslip is ready to view in their portal.\n\nEach person can only open their own.'+(without.length?'\n\nNo email on file for: '+without.map(r=>r.name).join(', '):'')))return;
+    if(!(await askConfirm('Please confirm','Release payslips for '+month+'?\n\n'+withEmail.length+' staff will be notified by email that their payslip is ready to view in their portal.\n\nEach person can only open their own.'+(without.length?'\n\nNo email on file for: '+without.map(r=>r.name).join(', '):''))))return;
     showLoader('Sending payslips…');
     // Payslip password: first name (lowercase) + date of birth ddmmyyyy
     // e.g. eric14091990 — private to the individual, unlike a Staff ID.
     const files=await API._get('hr_staff_files','select=staff_id,dob')||[];
     const dobMap={};files.forEach(x=>{if(x.dob)dobMap[x.staff_id]=String(x.dob).slice(0,10);});
     const noDob=withEmail.filter(r=>!dobMap[r.id]);
-    if(noDob.length&&!confirm('These staff have no date of birth on file, so their payslip '
+    if(noDob.length&&!(await askConfirm('Missing dates of birth','These staff have no date of birth on file, so their payslip '
       +'cannot be password-protected:\n\n'+noDob.map(r=>'• '+r.name).join('\n')
-      +'\n\nAdd their date of birth in Staff Files first, or continue and send theirs unprotected?'))return;
+      +'\n\nAdd their date of birth in Staff Files first, or continue and send theirs unprotected?','Send unprotected')))return;
     const pwFor=r=>{
       const d=dobMap[r.id];if(!d)return '';
       const [y,m,dd]=d.split('-');
@@ -4685,9 +5245,9 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       .sig span{display:inline-block;border-bottom:1px solid #777;width:58%;margin-left:6px}
     </style></head><body><div class="sheet">
       <div class="top">
-        <div><div class="org">${this._org('org_name','The Hunger Project — Ghana').toUpperCase()}</div>
-          <div class="addr">${this._org('org_address','PMB CT 7, Cantonments Accra, Ghana')}</div>
-          <div class="mail">email: ${this._org('org_email','thpghana@thp.org')}</div></div>
+        <div><div class="org">${esc(this._org('org_name','The Hunger Project — Ghana').toUpperCase())}</div>
+          <div class="addr">${esc(this._org('org_address','PMB CT 7, Cantonments Accra, Ghana'))}</div>
+          <div class="mail">email: ${esc(this._org('org_email','thpghana@thp.org'))}</div></div>
         <div style="text-align:right">
           <img src="${this._logo}" alt="THP" style="width:74px;height:auto;display:inline-block;margin-bottom:4px">
           <div class="ptitle">PAYSLIP</div>
@@ -4698,14 +5258,14 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
         <div class="net">Net Pay: &nbsp; GH₵ &nbsp; <b>${f(r.net)}</b></div>
         <div class="cols">
           <div class="col"><table class="det">
-            <tr><td class="k">Employee Name :</td><td>${r.name}</td></tr>
+            <tr><td class="k">Employee Name :</td><td>${esc(r.name)}</td></tr>
             <tr><td class="k">Employee ID :</td><td>${r.id}</td></tr>
-            <tr><td class="k">E-mail ID</td><td>${r.email||''}</td></tr>
+            <tr><td class="k">E-mail ID</td><td>${esc(r.email||'')}</td></tr>
             <tr><td class="k">Contact No :</td><td>${bank.phone||s.phone||''}</td></tr>
           </table></div>
           <div class="col"><table class="det">
-            <tr><td class="k">Department :</td><td>${r.unit||''}</td></tr>
-            <tr><td class="k">Designation :</td><td>${r.designation||''}</td></tr>
+            <tr><td class="k">Department :</td><td>${esc(r.unit||'')}</td></tr>
+            <tr><td class="k">Designation :</td><td>${esc(r.designation||'')}</td></tr>
             <tr><td class="k">Bank Account No.</td><td>${this._maskAcct(bank.bank_account)}</td></tr>
             <tr><td class="k">Pay Period:</td><td>${month}</td></tr>
             <tr><td class="k">Generated:</td><td>${new Date().toLocaleString('en-GB',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}</td></tr>
@@ -4826,10 +5386,10 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       'Approved':'Approved — payslips may now be released',
       'Returned':'Returned for correction'}[st]||'';
     let line=`<span class="c-flag ${badge}">${st}</span> &nbsp;<span style="color:var(--text2)">${stageNote}</span>`;
-    if(run.prepared_by)line+=`<br>Prepared by <strong>${run.prepared_by}</strong>`;
-    if(run.submitted_by)line+=` · Submitted by <strong>${run.submitted_by}</strong>`;
-    if(run.approved_by)line+=` · Approved by <strong>${run.approved_by}</strong> ${run.approved_at?String(run.approved_at).slice(0,10):''}`;
-    if(run.approver_note)line+=`<br><span style="color:var(--red)">Note: ${run.approver_note}</span>`;
+    if(run.prepared_by)line+=`<br>Prepared by <strong>${esc(run.prepared_by)}</strong>`;
+    if(run.submitted_by)line+=` · Submitted by <strong>${esc(run.submitted_by)}</strong>`;
+    if(run.approved_by)line+=` · Approved by <strong>${esc(run.approved_by)}</strong> ${run.approved_at?String(run.approved_at).slice(0,10):''}`;
+    if(run.approver_note)line+=`<br><span style="color:var(--red)">Note: ${esc(run.approver_note)}</span>`;
     el.innerHTML=line;
 
     show(sub,this._canPrepare()&&(st==='Draft'||st==='Returned'));
@@ -4848,7 +5408,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     if(run.status==='HR Review'&&this._canHRReview()){next='Finance Review';who='Finance (Ernest)';}
     else if(run.status==='Finance Review'&&this._canFinReview()){next='Pending Approval';who='the Country Leader';}
     else return toast('This run is not at your review stage','err');
-    if(!confirm('Confirm you have reviewed the payroll for '+month+' and forward it to '+who+'?'))return;
+    if(!(await askConfirm('Please confirm','Confirm you have reviewed the payroll for '+month+' and forward it to '+who+'?')))return;
     const r=await API.secureSave('payroll_runs',[{id:'RUN-'+month,month,status:next,
       approver_note:'',updated_at:new Date().toISOString()}]);
     if(!r)return toast('Failed — '+(API.lastError||'unknown'),'err');
@@ -4895,8 +5455,8 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     if(!this._payCalc||!this._payCalc.length)return toast('Recalculate first','err');
     const month=$(p+'pay-month').value;
     const t=this._payTotals();
-    if(!confirm('Submit payroll for '+month+' for review?\n\nIt goes to HR, then Finance, then the Country Leader for final approval.\n\n'
-      +t.staff+' staff · Net payout '+this._ghs(t.net)+'\n\nOnce submitted it cannot be edited until it is approved or returned.'))return;
+    if(!(await askConfirm('Submit payroll?','Submit payroll for '+month+' for review?\n\nIt goes to HR, then Finance, then the Country Leader for final approval.\n\n'
+      +t.staff+' staff · Net payout '+this._ghs(t.net)+'\n\nOnce submitted it cannot be edited until it is approved or returned.','Submit')))return;
     await this.savePayrollRun(p);
     const r=await API.secureSave('payroll_runs',[{id:'RUN-'+month,month,
       status:'HR Review',submitted_by:this.user.name,submitted_at:new Date().toISOString(),approver_note:''}]);
@@ -4913,8 +5473,8 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     if(!this._canApprove())return toast('Only the Country Leader can approve payroll','err');
     const month=$(p+'pay-month').value;
     const t=this._curRun?.totals?JSON.parse(this._curRun.totals):this._payTotals();
-    if(!confirm('Approve payroll for '+month+'?\n\n'+(t.staff||'?')+' staff · Net payout '
-      +this._ghs(t.net||0)+'\n\nOnce approved, Finance can issue payslips and the bank advice.'))return;
+    if(!(await askConfirm('Approve payroll?','Approve payroll for '+month+'?\n\n'+(t.staff||'?')+' staff · Net payout '
+      +this._ghs(t.net||0)+'\n\nOnce approved, Finance can issue payslips and the bank advice.','Approve')))return;
     const r=await API.secureSave('payroll_runs',[{id:'RUN-'+month,month,
       status:'Approved',approved_by:this.user.name,approved_at:new Date().toISOString(),approver_note:''}]);
     if(!r)return toast('Approval failed: '+(API.lastError||'unknown'),'err');
@@ -4929,7 +5489,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
   }
   async returnPayrollRun(p){
     if(!this._canApprove())return toast('Only the Country Leader can return payroll','err');
-    const note=prompt('Why are you returning this payroll run?\n\nFinance will see this note.');
+    const note=await askText('Return payroll run','Why are you returning this payroll run? Finance will see this note.',{okLabel:'Return run',required:true});
     if(note===null)return;
     if(!note.trim())return toast('Please give a reason','err');
     const month=$(p+'pay-month').value;
@@ -5038,7 +5598,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       const pct=items.length?Math.round(done/items.length*100):0;
       const bar=`<div style="display:flex;align-items:center;gap:.4rem"><div style="flex:1;height:7px;background:var(--surf2);border-radius:4px;overflow:hidden;min-width:70px"><div style="width:${pct}%;height:100%;background:${pct===100?'#16a34a':'#2D3592'}"></div></div><span style="font-size:.72rem;color:var(--text2)">${done}/${items.length}</span></div>`;
       const st=c.status==='Completed'?'<span class="c-flag green">Completed</span>':'<span class="c-flag amber">In Progress</span>';
-      return `<tr><td><strong>${this._sName(c.staff_id)}</strong></td>
+      return `<tr><td><strong>${esc(this._sName(c.staff_id))}</strong></td>
         <td>${c.kind==='offboarding'?'📤 Offboarding':'🚀 Onboarding'}</td>
         <td style="font-size:.78rem">${c.start_date?fmtISO(c.start_date):'—'}</td>
         <td style="font-size:.78rem">${c.target_date?fmtISO(c.target_date):'—'}</td>
@@ -5085,7 +5645,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     if(!staff)return $('ob-msg').innerHTML='<span style="color:var(--red)">Select a staff member.</span>';
     const id=$('ob-id').value||this._uid('CHK');
     const allDone=this._obItems.length&&this._obItems.every(i=>i.done);
-    $('ob-msg').innerHTML='<span style="color:var(--teal)">⏳ Saving…</span>';
+    $('ob-msg').innerHTML='<span style="color:var(--teal-ink)">⏳ Saving…</span>';
     const r=await API._upsert('staff_checklists',[{id,staff_id:staff,kind:$('ob-kind').value,
       status:allDone?'Completed':'In Progress',items:JSON.stringify(this._obItems),
       start_date:$('ob-start').value||null,target_date:$('ob-target').value||null,
@@ -5123,10 +5683,10 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     body.innerHTML=list.map(a=>{
       const assigned=(a.status==='Assigned');
       return `<tr><td style="font-weight:600">${a.id}</td>
-        <td>${a.name||''}${a.value>0?`<br><span style="font-size:.68rem;color:var(--text3)">${this._ghs(a.value)}</span>`:''}</td>
-        <td style="font-size:.78rem">${a.category||'—'}</td>
+        <td>${esc(a.name||'')}${a.value>0?`<br><span style="font-size:.72rem;color:var(--text3)">${this._ghs(a.value)}</span>`:''}</td>
+        <td style="font-size:.78rem">${esc(a.category||'—')}</td>
         <td style="font-size:.74rem">${a.serial_no||'—'}</td>
-        <td style="font-size:.78rem">${a.condition||'—'}</td>
+        <td style="font-size:.78rem">${esc(a.condition||'—')}</td>
         <td><span class="c-flag ${cc[a.status]||'none'}">${a.status||'Available'}</span></td>
         <td style="font-size:.78rem">${assigned?this._sName(a.assigned_to):'—'}</td>
         <td>${assigned
@@ -5180,7 +5740,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const id=$('as-id').value.trim(),name=$('as-name').value.trim();
     if(!id)return $('as-msg').innerHTML='<span style="color:var(--red)">Asset tag is required.</span>';
     if(!name)return $('as-msg').innerHTML='<span style="color:var(--red)">Asset name is required.</span>';
-    $('as-msg').innerHTML='<span style="color:var(--teal)">⏳ Saving…</span>';
+    $('as-msg').innerHTML='<span style="color:var(--teal-ink)">⏳ Saving…</span>';
     let cat=$('as-cat').value;
     if(cat==='Other'){
       const typed=$('as-cat-other').value.trim();
@@ -5206,10 +5766,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const a=(this._assets||[]).find(x=>String(x.id)===String(id));if(!a)return;
     const who=id+' — '+(a.name||'');
     if(a.status==='Assigned')return toast('This asset is still assigned to '+this._sName(a.assigned_to)+'. Record a return first.','err');
-    if(!confirm('Delete this asset from the register?\n\n'+who+'\n\nConsider setting the status to Retired or Disposed instead, so the history is preserved.'))return;
-    const t=prompt('This cannot be undone.\n\nType DELETE to confirm removal of:\n'+who);
-    if(t===null)return;
-    if(String(t).trim().toUpperCase()!=='DELETE')return toast('Not deleted — confirmation did not match','info');
+    if(!(await askConfirm('Delete for good?','Delete this asset from the register?\n\n'+who+'\n\nConsider setting the status to Retired or Disposed instead, so the history is preserved.'+'\n\nThis cannot be undone.','Delete',{danger:true,typeToConfirm:'DELETE'})))return;
     await API._delete('assets','id=eq.'+encodeURIComponent(id));
     this.audit('Asset deleted','HR',a.name||'',id);
     toast('Asset deleted');this.renderAssets();
@@ -5234,7 +5791,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const staffId=action==='Issued'?$('iss-staff').value:(a.assigned_to||'');
     if(action==='Issued'&&!staffId)return $('iss-msg').innerHTML='<span style="color:var(--red)">Select who it is issued to.</span>';
     const cond=$('iss-cond').value,note=$('iss-note').value.trim();
-    $('iss-msg').innerHTML='<span style="color:var(--teal)">⏳ Recording…</span>';
+    $('iss-msg').innerHTML='<span style="color:var(--teal-ink)">⏳ Recording…</span>';
     const upd=await API._upsert('assets',[{id:assetId,name:a.name,category:a.category,serial_no:a.serial_no,
       purchase_date:a.purchase_date,value:a.value,notes:a.notes,condition:cond,
       status:action==='Issued'?'Assigned':'Available',
@@ -5270,12 +5827,12 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       tr:nth-child(even) td{background:#f8fafc}
       </style></head><body>
       <h1>The Hunger Project — Ghana · Asset Movement History</h1>
-      <div class="meta"><strong>${assetId}</strong> — ${a?.name||''} ${a?.serial_no?('· Serial '+a.serial_no):''}<br>
+      <div class="meta"><strong>${assetId}</strong> — ${esc(a?.name||'')} ${a?.serial_no?('· Serial '+a.serial_no):''}<br>
         Generated ${new Date().toLocaleString('en-GB')}</div>
       <table><tr><th>Date</th><th>Action</th><th>Staff</th><th>Condition</th><th>Note</th><th>Handled by</th></tr>
       ${rows.length?rows.map(m=>`<tr><td>${new Date(m.created_at).toLocaleString('en-GB')}</td>
-        <td>${m.action}</td><td>${m.staff_name||'—'}</td><td>${m.condition||''}</td>
-        <td>${m.note||''}</td><td>${m.handled_by||''}</td></tr>`).join('')
+        <td>${esc(m.action)}</td><td>${esc(m.staff_name||'—')}</td><td>${esc(m.condition||'')}</td>
+        <td>${esc(m.note||'')}</td><td>${esc(m.handled_by||'')}</td></tr>`).join('')
         :'<tr><td colspan="6">No movements recorded</td></tr>'}
       </table>
       <div style="text-align:center;margin-top:16px" class="no-print"><button onclick="window.print()" style="padding:8px 22px;background:#2D3592;color:#fff;border:0;border-radius:6px;font-weight:600;cursor:pointer">🖨 Print</button></div>
@@ -5309,7 +5866,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     el.innerHTML=this._csStages.map((st,i)=>`
       <div style="display:flex;gap:.5rem;align-items:center;margin-bottom:.4rem;flex-wrap:wrap">
         <input type="checkbox" ${st.done?'checked':''} onchange="APP._csSet(${i},'done',this.checked)">
-        <span style="flex:2;min-width:200px;font-size:.8rem">${st.name}</span>
+        <span style="flex:2;min-width:200px;font-size:.8rem">${esc(st.name)}</span>
         <input class="fi" type="date" style="width:150px" value="${st.date||''}" onchange="APP._csSet(${i},'date',this.value)">
       </div>`).join('');
   }
@@ -5317,16 +5874,13 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     {this._csStages[i].date=new Date().toISOString().slice(0,10);this._renderCaseStages();}}
   _renderCaseDocs(docs){
     $('cs-docs').innerHTML=docs.length
-      ? docs.map((d,i)=>`<span class="hr-doc-chip">📎 <a href="${d.url}" target="_blank">${d.name}</a> <a href="#" onclick="APP.removeCaseDoc(${i});return false" style="color:var(--red)">✕</a></span>`).join('')
+      ? docs.map((d,i)=>`<span class="hr-doc-chip">📎 <a href="${esc(d.url)}" target="_blank">${esc(d.name)}</a> <a href="#" onclick="APP.removeCaseDoc(${i});return false" style="color:var(--red)">✕</a></span>`).join('')
       : '<span style="font-size:.76rem;color:var(--text3)">No documents attached yet.</span>';
   }
-  removeCaseDoc(i){
+  async removeCaseDoc(i){
     let docs=[];try{docs=JSON.parse($('cs-docs-json').value||'[]');}catch(e){}
     const d=docs[i];if(!d)return;
-    if(!confirm('Remove this document from the case file?\n\n'+d.name))return;
-    const t=prompt('This cannot be undone.\n\nType DELETE to confirm removal of:\n'+d.name);
-    if(t===null)return;
-    if(String(t).trim().toUpperCase()!=='DELETE')return toast('Not deleted — confirmation did not match','info');
+    if(!(await askConfirm('Delete for good?','Remove this document from the case file?\n\n'+d.name+'\n\nThis cannot be undone.','Delete',{danger:true,typeToConfirm:'DELETE'})))return;
     this.audit('Case document removed','Security',this._sName($('cs-staff').value),d.name);
     docs.splice(i,1);
     $('cs-docs-json').value=JSON.stringify(docs);
@@ -5338,7 +5892,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const file=inp.files[0];
     if(file.size>5*1024*1024)return toast('File too large — maximum 5 MB','err');
     this._csBusy=true;
-    $('cs-msg').innerHTML='<span style="color:var(--teal)">⏳ Uploading '+(file.size/1048576).toFixed(1)+' MB — this can take 30–60 seconds…</span>';
+    $('cs-msg').innerHTML='<span style="color:var(--teal-ink)">⏳ Uploading '+(file.size/1048576).toFixed(1)+' MB — this can take 30–60 seconds…</span>';
     try{
       const b64=await this._fileToBase64(file);
       const r=await API.gasPost({action:'uploadHRDoc',staffId:'CASE_'+($('cs-id').value||'new'),
@@ -5355,14 +5909,11 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     finally{this._csBusy=false;}
   }
   async deleteCase(id){
-    if(this.user.id!==HR_MANAGER_ID&&this.user.role!=='admin')
-      return toast('Only HR or the Administrator can delete a case file','err');
+    if(!this.can('cases'))
+      return toast('Only people with the Cases privilege can delete a case file','err');
     const c=(this._caseRows||[]).find(x=>x.id===id);if(!c)return;
     const who=(c.case_ref||id)+' — '+this._sName(c.staff_id);
-    if(!confirm('Delete this case file?\n\n'+who+'\n\nDisciplinary records are normally retained. Consider closing the case instead.'))return;
-    const t=prompt('This cannot be undone.\n\nType DELETE to confirm removal of:\n'+who);
-    if(t===null)return;
-    if(String(t).trim().toUpperCase()!=='DELETE')return toast('Not deleted — confirmation did not match','info');
+    if(!(await askConfirm('Delete for good?','Delete this case file?\n\n'+who+'\n\nDisciplinary records are normally retained. Consider closing the case instead.'+'\n\nThis cannot be undone.','Delete',{danger:true,typeToConfirm:'DELETE'})))return;
     await API.secureDelete('hr_cases','id=eq.'+encodeURIComponent(id));
     this.audit('CASE FILE DELETED','Security',this._sName(c.staff_id),(c.case_ref||id)+' · '+(c.case_type||''));
     toast('Case deleted');
@@ -5378,8 +5929,8 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     this._toRate=rows;
     this._setGrpBadge('badge-myapr',rows.length);
     if(!rows.length){body.innerHTML='<tr><td colspan="5" style="color:var(--text3);font-size:.8rem">Nothing awaiting your rating.</td></tr>';return;}
-    body.innerHTML=rows.map(r=>`<tr><td><strong>${this._sName(r.staff_id)}</strong></td>
-      <td>${r.period||'—'}</td><td>${(+r.self_score||0).toFixed(2)}/5</td>
+    body.innerHTML=rows.map(r=>`<tr><td><strong>${esc(this._sName(r.staff_id))}</strong></td>
+      <td>${esc(r.period||'—')}</td><td>${(+r.self_score||0).toFixed(2)}/5</td>
       <td style="font-size:.76rem">${r.self_submitted?String(r.self_submitted).slice(0,10):'—'}</td>
       <td><button class="bsm bsm-navy" onclick="APP.openMgrRating('${r.id}')">📝 Rate</button></td></tr>`).join('');
   }
@@ -5407,7 +5958,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     el.innerHTML=this._mrKpas.map((k,i)=>`
       <div class="kpa-box">
         <div class="kpa-hd"><span style="font-size:.72rem;color:var(--text3);font-weight:700">KPA ${i+1}</span>
-          <strong style="flex:1">${k.name||''}</strong><span style="font-size:.74rem;color:var(--text2)">${k.weight||0}%</span></div>
+          <strong style="flex:1">${esc(k.name||'')}</strong><span style="font-size:.74rem;color:var(--text2)">${k.weight||0}%</span></div>
         ${(k.kpis||[]).map((x,j)=>{
           const self=+x.self||0,mgr=+x.mgr||0;
           const fin=(self&&mgr)?((self+mgr)/2).toFixed(2):(mgr||self||0).toFixed(2);
@@ -5415,7 +5966,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
             <div style="flex:2;min-width:160px;font-size:.78rem">${x.kpi||'<em style="color:var(--text3)">(no detail given)</em>'}</div>
             <span style="font-size:.72rem;color:var(--text3)">self</span>
             <input class="fi kr" type="number" value="${self}" readonly style="opacity:.6">
-            <span style="font-size:.72rem;color:var(--teal);font-weight:600">mine</span>
+            <span style="font-size:.72rem;color:var(--teal-ink);font-weight:600">mine</span>
             <input class="fi kr" type="number" min="0" max="5" step="0.5" value="${mgr}" oninput="APP._mrSet(${i},${j},this.value)">
             <span style="font-size:.74rem">= <strong>${fin}</strong></span>
           </div>`;}).join('')}
@@ -5437,10 +5988,10 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     if(complete){
       if(!+$('mr-mgroverall').value)return $('mr-msg').innerHTML='<span style="color:var(--red)">Select your overall assessment.</span>';
       const unrated=this._mrKpas.some(k=>(k.kpis||[]).some(x=>(+x.self>0)&&!(+x.mgr>0)));
-      if(unrated&&!confirm('Some items the staff member rated have no rating from you.\n\nComplete anyway?'))return;
-      if(!confirm('Complete this review and send it to HR?\n\nFinal score: '+finalScore.toFixed(2)+'/5\n\nIt cannot be edited afterwards.'))return;
+      if(unrated&&!(await askConfirm('Please confirm','Some items the staff member rated have no rating from you.\n\nComplete anyway?')))return;
+      if(!(await askConfirm('Please confirm','Complete this review and send it to HR?\n\nFinal score: '+finalScore.toFixed(2)+'/5\n\nIt cannot be edited afterwards.')))return;
     }
-    $('mr-msg').innerHTML='<span style="color:var(--teal)">⏳ Saving…</span>';
+    $('mr-msg').innerHTML='<span style="color:var(--teal-ink)">⏳ Saving…</span>';
     const upd={id,staff_id:r.staff_id,period:r.period,review_type:r.review_type,line_manager:this.user.id,
       kpas:JSON.stringify(this._mrKpas),self_score:+selfScore.toFixed(2),mgr_score:+mgrScore.toFixed(2),
       final_score:+finalScore.toFixed(2),mgr_overall:+$('mr-mgroverall').value||0,
@@ -5469,10 +6020,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
   async deleteAppraisal(id){
     const r=(this._perfRows||[]).find(x=>x.id===id);if(!r)return;
     const who=this._sName(r.staff_id)+' — '+(r.period||'');
-    if(!confirm('Delete this appraisal record?\n\n'+who))return;
-    const t=prompt('This cannot be undone.\n\nType DELETE to confirm removal of:\n'+who);
-    if(t===null)return;
-    if(String(t).trim().toUpperCase()!=='DELETE')return toast('Not deleted — confirmation did not match','info');
+    if(!(await askConfirm('Delete for good?','Delete this appraisal record?\n\n'+who+'\n\nThis cannot be undone.','Delete',{danger:true,typeToConfirm:'DELETE'})))return;
     const ok=await API._delete('performance_appraisals','id=eq.'+encodeURIComponent(id));
     this.audit('Appraisal deleted','HR',this._sName(r.staff_id),(r.period||'')+' · score '+(r.final_score||0));
     toast('Appraisal deleted');
@@ -5506,7 +6054,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       ['early_exit_before','set-early'],['leave_annual','set-lv-annual'],['leave_maternity','set-lv-mat'],
       ['leave_paternity','set-lv-pat'],['leave_compassionate','set-lv-comp'],['session_hours','set-session']];
     const rows=pairs.map(([k,el])=>({key:k,value:String($(el)?.value??'')}));
-    $('set-msg').innerHTML='<span style="color:var(--teal)">⏳ Saving…</span>';
+    $('set-msg').innerHTML='<span style="color:var(--teal-ink)">⏳ Saving…</span>';
     const r=await API._upsert('settings',rows);
     if(r){this.audit('System settings updated','Security','',rows.length+' values');
       $('set-msg').innerHTML='<span style="color:var(--green)">✓ Saved. Some changes apply at next sign-in.</span>';
@@ -5524,7 +6072,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const now=new Date();
     const live=(sess||[]).filter(x=>!x.expires_at||new Date(x.expires_at)>now);
     if(sb)sb.innerHTML=live.length?live.map(x=>`<tr>
-      <td><strong>${this._sName(x.staff_id)||x.staff_id}</strong><br><span style="font-size:.7rem;color:var(--text3)">${x.staff_id}</span></td>
+      <td><strong>${this._sName(x.staff_id)||x.staff_id}</strong><br><span style="font-size:.72rem;color:var(--text3)">${x.staff_id}</span></td>
       <td style="font-size:.78rem">${x.created_at?new Date(x.created_at).toLocaleString('en-GB'):'—'}</td>
       <td style="font-size:.78rem">${x.expires_at?new Date(x.expires_at).toLocaleString('en-GB'):'—'}</td>
       <td><button class="bsm" style="background:rgba(239,68,68,.12);color:var(--red)" onclick="APP.endSession('${x.id}','${x.staff_id}')">⏻ End</button></td></tr>`).join('')
@@ -5534,21 +6082,19 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     if(f)rows=rows.filter(r=>r.outcome===f);
     if(lb)lb.innerHTML=rows.length?rows.map(r=>`<tr>
       <td style="font-size:.76rem;white-space:nowrap">${new Date(r.created_at).toLocaleString('en-GB')}</td>
-      <td style="font-size:.76rem">${r.staff_id||'—'}</td><td>${r.name||'—'}</td>
-      <td><span class="c-flag ${r.outcome==='success'?'green':'red'}">${r.outcome}</span></td>
-      <td style="font-size:.74rem;color:var(--text2)">${r.reason||''}</td></tr>`).join('')
+      <td style="font-size:.76rem">${r.staff_id||'—'}</td><td>${esc(r.name||'—')}</td>
+      <td><span class="c-flag ${r.outcome==='success'?'green':'red'}">${esc(r.outcome)}</span></td>
+      <td style="font-size:.74rem;color:var(--text2)">${esc(r.reason||'')}</td></tr>`).join('')
       :'<tr><td colspan="5" style="color:var(--text3);font-size:.8rem">No sign-in attempts recorded yet.</td></tr>';
   }
   async endSession(sid,staffId){
-    if(!confirm('Sign out '+(this._sName(staffId)||staffId)+'?\nThey will need to sign in again.'))return;
+    if(!(await askConfirm('Please confirm','Sign out '+(this._sName(staffId)||staffId)+'?\nThey will need to sign in again.')))return;
     await API.adminEndSessions(String(sid));
     this.audit('Session ended by admin','Security',this._sName(staffId)||staffId,'');
     toast('Signed out');this.renderSecurity();
   }
   async endAllSessions(){
-    if(!confirm('Sign EVERYONE out, including yourself?\n\nAll staff will need to sign in again.'))return;
-    const t=prompt('Type SIGNOUT to confirm.');
-    if(String(t||'').trim().toUpperCase()!=='SIGNOUT')return toast('Cancelled','info');
+    if(!(await askConfirm('Sign everyone out?','Everyone, including you, will need to sign in again.','Sign everyone out',{danger:true,typeToConfirm:'SIGNOUT'})))return toast('Cancelled','info');
     await API.adminEndSessions(null);
     this.audit('All sessions ended','Security','','admin action');
     toast('Everyone signed out');this.renderSecurity();
@@ -5601,8 +6147,8 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const s=this.staff[id];if(!s)return;
     const isActive=s.active!==false;
     if(isActive){
-      if(!confirm('Deactivate '+s.name+'?\n\nThey will no longer be able to sign in or clock in, but all their\nrecords, leave history and appraisals are kept.'))return;
-      const reason=prompt('Reason for leaving (resignation, end of contract, etc.)');
+      if(!(await askConfirm('Please confirm','Deactivate '+s.name+'?\n\nThey will no longer be able to sign in or clock in, but all their\nrecords, leave history and appraisals are kept.')))return;
+      const reason=await askText('Reason for leaving','For example: resignation, end of contract.',{okLabel:'Deactivate'});
       if(reason===null)return;
       const r=await API._update('staff','id=eq.'+encodeURIComponent(id),
         {active:false,exit_date:new Date().toISOString().slice(0,10),exit_reason:String(reason||'').trim()});
@@ -5611,7 +6157,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       this.audit('Staff deactivated','Staff',s.name,String(reason||''));
       toast(s.name+' deactivated — records kept');
     } else {
-      if(!confirm('Reactivate '+s.name+'?\n\nThey will be able to sign in and clock in again.'))return;
+      if(!(await askConfirm('Please confirm','Reactivate '+s.name+'?\n\nThey will be able to sign in and clock in again.')))return;
       const r=await API._update('staff','id=eq.'+encodeURIComponent(id),{active:true,exit_date:null,exit_reason:''});
       if(r===null)return toast('Failed: '+(API.lastError||''),'err');
       s.active=true;this._cacheS();
@@ -5670,12 +6216,12 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     body.innerHTML=list.map(g=>{
       const f=this._grantFlag(g.end_date);
       return `<tr><td style="font-weight:600">${g.id}</td>
-        <td>${g.name||''}${g.amount>0?`<br><span style="font-size:.7rem;color:var(--text3)">${g.currency||''} ${(+g.amount).toLocaleString()}</span>`:''}</td>
+        <td>${esc(g.name||'')}${g.amount>0?`<br><span style="font-size:.72rem;color:var(--text3)">${g.currency||''} ${(+g.amount).toLocaleString()}</span>`:''}</td>
         <td style="font-size:.78rem">${g.pc_local||'—'}</td>
         <td style="font-size:.78rem">${this._grDate(g.start_date)}</td>
         <td style="font-size:.78rem;font-weight:600">${this._grDate(g.end_date)}</td>
         <td style="font-size:.78rem">${f.months!==null&&f.days>=0?f.months:'—'}</td>
-        <td><span class="c-flag ${f.cls}">${f.label}</span></td>
+        <td><span class="c-flag ${f.cls}">${esc(f.label)}</span></td>
         <td><button class="bsm bsm-navy" onclick="APP.openGrantModal('${g.id}')">✏</button></td></tr>`;
     }).join('');
   }
@@ -5704,7 +6250,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     if(start&&end&&end<start)return $('gr-msg').innerHTML='<span style="color:var(--red)">End date is before start date.</span>';
     let months=null;
     if(start&&end)months=Math.round((new Date(end)-new Date(start))/86400000/30.44);
-    $('gr-msg').innerHTML='<span style="color:var(--teal)">⏳ Saving…</span>';
+    $('gr-msg').innerHTML='<span style="color:var(--teal-ink)">⏳ Saving…</span>';
     const r=await API._upsert('grants',[{id,name,pc_local:$('gr-pc').value,
       start_date:start||null,end_date:end||null,months_active:months,
       amount:+$('gr-amount').value||0,currency:$('gr-curr').value,status:$('gr-st').value,
@@ -5769,11 +6315,11 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       const f=this._contractFlag(s.contractEnd);
       const start=s.contractStart?fmtISO(s.contractStart):'—';
       const end=s.contractEnd?fmtISO(s.contractEnd):'—';
-      return `<tr><td><strong>${s.name}</strong><br><span style="font-size:.72rem;color:var(--text3)">${id}</span></td>`+
-        `<td style="font-size:.8rem">${s.unit||'—'}</td>`+
+      return `<tr><td><strong>${esc(s.name)}</strong><br><span style="font-size:.72rem;color:var(--text3)">${id}</span></td>`+
+        `<td style="font-size:.8rem">${esc(s.unit||'—')}</td>`+
         `<td style="font-size:.8rem">${start}</td>`+
         `<td style="font-size:.8rem">${end}</td>`+
-        `<td><span class="c-flag ${f.cls}">${f.label}</span></td>`+
+        `<td><span class="c-flag ${f.cls}">${esc(f.label)}</span></td>`+
         `<td><button class="bsm bsm-navy" onclick="APP.openContractModal('${id}')">✏ Edit</button></td></tr>`;
     }).join('');
   }
@@ -5792,7 +6338,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const end=$('cm-end').value||'';
     const msg=$('cm-msg');
     if(end&&start&&new Date(end)<new Date(start)){if(msg)msg.innerHTML='<span style="color:var(--red)">End date is before start date.</span>';return;}
-    if(msg)msg.innerHTML='<span style="color:var(--teal)">⏳ Saving…</span>';
+    if(msg)msg.innerHTML='<span style="color:var(--teal-ink)">⏳ Saving…</span>';
     const r=await API.updateContract(id,start,end);
     if(r&&r.success){
       this.staff[id].contractStart=start;
@@ -5821,6 +6367,18 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
      COUNTRY LEADER DELEGATION
      Allows CL to delegate leave approval to another manager
   ═══════════════════════════════════════════ */
+  /* Keep the server settings in memory, and load the Country Leader's
+     delegation from them, so a delegate sees the final-approval queue on
+     their own device (before, it only worked on a browser where the
+     Delegation page had been opened). */
+  _useSettings(settings){
+    this.settings=settings||{};
+    try{
+      const d=settings&&settings.cl_delegation?JSON.parse(settings.cl_delegation):null;
+      if(d&&d.active)localStorage.setItem('thp_delegation',JSON.stringify(d));
+      else localStorage.removeItem('thp_delegation');
+    }catch(e){}
+  }
   _isActiveDelegate(uid){
     try{
       const d=JSON.parse(localStorage.getItem('thp_delegation')||'null');
@@ -5854,7 +6412,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     }).sort((a,b)=>a[1].name.localeCompare(b[1].name));
     sel.innerHTML='<option value="">— Select a manager —</option>'+
       (managers.length
-        ? managers.map(([id,s])=>`<option value="${id}">${s.name} (${s.unit||'—'})</option>`).join('')
+        ? managers.map(([id,s])=>`<option value="${id}">${esc(s.name)} (${esc(s.unit||'—')})</option>`).join('')
         : '<option value="" disabled>⚠ No managers found — check staff roles in admin panel</option>');
 
     // Load current delegation from Supabase settings
@@ -5891,7 +6449,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     if(new Date(endDate)<new Date(startDate)){if(msg)msg.innerHTML='<span style="color:var(--red)">End date before start date.</span>';return;}
 
     const deleg={active:true,delegateId,startDate,endDate,updatedAt:new Date().toISOString()};
-    if(msg)msg.innerHTML='<span style="color:var(--teal)">⏳ Saving…</span>';
+    if(msg)msg.innerHTML='<span style="color:var(--teal-ink)">⏳ Saving…</span>';
     await API._upsert('settings',[{key:'cl_delegation',value:JSON.stringify(deleg),updated_at:new Date().toISOString()}]);
     localStorage.setItem('thp_delegation',JSON.stringify(deleg));
 
@@ -5908,7 +6466,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
   }
 
   async deactivateDelegation(prefix){
-    if(!confirm('Deactivate the current delegation?'))return;
+    if(!(await askConfirm('Please confirm','Deactivate the current delegation?')))return;
     const deleg={active:false,delegateId:'',startDate:'',endDate:'',updatedAt:new Date().toISOString()};
     await API._upsert('settings',[{key:'cl_delegation',value:JSON.stringify(deleg),updated_at:new Date().toISOString()}]);
     localStorage.removeItem('thp_delegation');
@@ -5985,7 +6543,7 @@ const APP=new App();
     const result=await API.validateSession(id,token);
     if(!result||!result.success){
       // Invalid session — back to login
-      clearSession();
+      clearSession();clearCachedData();
       hideLoader();
       if(loginEl)loginEl.style.display='';
       return;
@@ -6002,6 +6560,7 @@ const APP=new App();
       APP.leave=data.leave||[];
       APP.holidays=data.holidays||[];
       APP._cacheH();
+      APP._useSettings(data.settings);
     }
 
     if(loT)loT.textContent='Setting up your dashboard…';
@@ -6020,6 +6579,7 @@ const APP=new App();
         finally{hideLoader();}
       },100);
       API.updateChips();
+      setTimeout(()=>APP._askAdminOperator(),600);
       return;
     }
 
@@ -6039,7 +6599,7 @@ const APP=new App();
         if(id===COUNTRY_LEADER_ID){const dn=$('nav-mgr-deleg');if(dn)dn.classList.remove('cl-only-tab');const dm=$('mob-mgr-deleg');if(dm)dm.classList.remove('cl-only-tab');}
         if(typeof APP!=='undefined'&&APP._applyPrivileges)APP._applyPrivileges(id);
         if(typeof APP!=='undefined'&&APP._checkContractReminders)APP._checkContractReminders();
-        APP._startAutoClockOut();APP._checkClockInReminder();
+        APP._startAutoClockOut();APP._checkClockInReminder();APP._openLeaveFromLink();
         
       }catch(e){console.error('Dashboard setup error:',e);toast('Some parts of the dashboard did not load. Refresh to try again.','err');}
         finally{hideLoader();}
@@ -6057,7 +6617,7 @@ const APP=new App();
         APP._applyPrivileges(id);
         if($('unit-display'))$('unit-display').textContent=APP.user.unit;
         APP._filterLeaveByGender();APP._checkDefaultPass('');APP._renderProfileForm('');
-        APP._startAutoClockOut();APP._checkClockInReminder();
+        APP._startAutoClockOut();APP._checkClockInReminder();APP._openLeaveFromLink();
         
       }catch(e){console.error('Dashboard setup error:',e);toast('Some parts of the dashboard did not load. Refresh to try again.','err');}
         finally{hideLoader();}
