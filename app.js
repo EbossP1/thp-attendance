@@ -1217,6 +1217,7 @@ class App{
       this.leave=data.leave||[];
       this.holidays=data.holidays||[];
       this._cacheH();
+      this._useSettings(data.settings);
     }
 
     const loT=$('lo-text');if(loT)loT.textContent='Setting up your dashboard…';
@@ -6119,6 +6120,18 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
      COUNTRY LEADER DELEGATION
      Allows CL to delegate leave approval to another manager
   ═══════════════════════════════════════════ */
+  /* Keep the server settings in memory, and load the Country Leader's
+     delegation from them, so a delegate sees the final-approval queue on
+     their own device (before, it only worked on a browser where the
+     Delegation page had been opened). */
+  _useSettings(settings){
+    this.settings=settings||{};
+    try{
+      const d=settings&&settings.cl_delegation?JSON.parse(settings.cl_delegation):null;
+      if(d&&d.active)localStorage.setItem('thp_delegation',JSON.stringify(d));
+      else localStorage.removeItem('thp_delegation');
+    }catch(e){}
+  }
   _isActiveDelegate(uid){
     try{
       const d=JSON.parse(localStorage.getItem('thp_delegation')||'null');
@@ -6300,6 +6313,7 @@ const APP=new App();
       APP.leave=data.leave||[];
       APP.holidays=data.holidays||[];
       APP._cacheH();
+      APP._useSettings(data.settings);
     }
 
     if(loT)loT.textContent='Setting up your dashboard…';
