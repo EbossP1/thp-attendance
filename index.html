@@ -228,7 +228,7 @@
             <div class="field"><label>End Date</label><input type="date" id="lv-end" onchange="APP.calcLeaveDays()"></div>
           </div>
           <div id="lv-days-preview" style="display:none;background:var(--surf2);border:1px solid var(--border);border-radius:10px;padding:.6rem 1rem;margin-bottom:.8rem;font-size:.83rem;">
-            <span style="color:var(--text2)">Working days (excl. weekends &amp; holidays):</span> <strong id="lv-days-count" style="color:var(--teal)">0</strong>
+            <span style="color:var(--text2)">Working days (excl. weekends &amp; holidays):</span> <strong id="lv-days-count" style="color:var(--teal-ink)">0</strong>
           </div>
           <!-- Compensatory reference dates -->
           <div id="lv-comp-dates" style="display:none">
@@ -247,7 +247,7 @@
             </div>
             <input type="hidden" id="lv-final-sel" value="THPG/12/2024">
             <div style="font-size:.78rem;color:var(--text2);margin-bottom:.8rem;padding:.5rem .8rem;background:var(--surf2);border-radius:8px;border:1px solid var(--border)">
-              Final approval by: <strong style="color:var(--teal)">Agatha Quayson — Country Leader</strong>
+              Final approval by: <strong style="color:var(--teal-ink)">Agatha Quayson — Country Leader</strong>
             </div>
 
           </div>
@@ -264,7 +264,7 @@
                 <div class="upload-txt">Click to upload medical certificate<br><span style="font-size:.72rem;color:var(--text3)">Must be signed by a medical professional — PDF, JPG or PNG, max 5MB</span></div>
                 <input type="file" id="lv-sick-file" accept=".pdf,.jpg,.jpeg,.png" style="display:none" onchange="APP.handleSickFile(this)">
               </div>
-              <div id="lv-file-name" style="font-size:.76rem;color:var(--teal);margin-top:.3rem"></div>
+              <div id="lv-file-name" style="font-size:.76rem;color:var(--teal-ink);margin-top:.3rem"></div>
             </div>
           </div>
           <div id="lv-err" style="min-height:18px;font-size:.8rem;color:var(--red);margin-bottom:.5rem"></div>
@@ -482,7 +482,7 @@
             <div class="field"><label>End Date</label><input type="date" id="mlv-end" onchange="APP.calcLeaveDays()"></div>
           </div>
           <div id="mlv-days-preview" style="display:none;background:var(--surf2);border:1px solid var(--border);border-radius:10px;padding:.6rem 1rem;margin-bottom:.8rem;font-size:.83rem;">
-            <span style="color:var(--text2)">Working days (excl. weekends &amp; holidays):</span> <strong id="mlv-days-count" style="color:var(--teal)">0</strong>
+            <span style="color:var(--text2)">Working days (excl. weekends &amp; holidays):</span> <strong id="mlv-days-count" style="color:var(--teal-ink)">0</strong>
           </div>
           <!-- Compensatory reference dates -->
           <div id="mlv-comp-dates" style="display:none">
@@ -499,7 +499,7 @@
                 <div class="upload-txt">Click to upload medical certificate<br><span style="font-size:.72rem;color:var(--text3)">Must be signed by a medical professional — PDF, JPG or PNG, max 5MB</span></div>
                 <input type="file" id="mlv-sick-file" accept=".pdf,.jpg,.jpeg,.png" style="display:none" onchange="APP.handleSickFile(this)">
               </div>
-              <div id="mlv-file-name" style="font-size:.76rem;color:var(--teal);margin-top:.3rem"></div>
+              <div id="mlv-file-name" style="font-size:.76rem;color:var(--teal-ink);margin-top:.3rem"></div>
             </div>
           </div>
           <div id="mlv-err" style="min-height:18px;font-size:.8rem;color:var(--red);margin-bottom:.5rem"></div>
@@ -1438,7 +1438,7 @@
 <!-- Contract edit modal -->
 <div class="overlay" id="contract-modal">
   <div class="modal"><h3>📄 Edit Contract Dates</h3>
-    <div id="cm-staff-name" style="font-weight:600;color:var(--teal);margin-bottom:.8rem"></div>
+    <div id="cm-staff-name" style="font-weight:600;color:var(--teal-ink);margin-bottom:.8rem"></div>
     <div class="field"><label>Contract Start Date</label><input type="date" id="cm-start"></div>
     <div class="field"><label>Contract End Date</label><input type="date" id="cm-end"></div>
     <input type="hidden" id="cm-id">
@@ -1459,7 +1459,7 @@
         <div id="hf-photo-ph" class="hf-photo-ph">👤</div>
       </div>
       <div style="flex:1;min-width:0">
-        <div id="hf-staff-name" style="font-weight:700;font-size:1.02rem;color:var(--teal)"></div>
+        <div id="hf-staff-name" style="font-weight:700;font-size:1.02rem;color:var(--teal-ink)"></div>
         <div id="hf-staff-sub" style="font-size:.78rem;color:var(--text2);margin-top:2px"></div>
         <div style="display:flex;align-items:center;gap:.4rem;margin-top:.5rem;flex-wrap:wrap">
           <input type="file" id="hf-photo-file" accept="image/*" style="font-size:.74rem;max-width:190px">
@@ -1524,10 +1524,10 @@
 <!-- Manager rating modal -->
 <div class="overlay" id="mgrate-modal">
   <div class="modal" style="max-width:860px;max-height:90vh;overflow-y:auto"><h3>📊 Line Manager Review</h3>
-    <div id="mr-who" style="font-weight:600;color:var(--teal);margin-bottom:.3rem"></div>
+    <div id="mr-who" style="font-weight:600;color:var(--teal-ink);margin-bottom:.3rem"></div>
     <div class="hf-hint">Rate each item 1–5 against the same KPIs the staff member rated. Their self-rating is shown for reference but cannot be changed. The final rating for each item is the average of both.</div>
     <div style="display:flex;justify-content:space-between;align-items:center;margin:.8rem 0 .4rem">
-      <div style="font-size:.8rem;font-weight:700;color:var(--teal);letter-spacing:.4px">SECTION A — KEY PERFORMANCE AREAS</div>
+      <div style="font-size:.8rem;font-weight:700;color:var(--teal-ink);letter-spacing:.4px">SECTION A — KEY PERFORMANCE AREAS</div>
       <div style="font-size:.78rem">Self <strong id="mr-self">0.00</strong> · Manager <strong id="mr-mgr">0.00</strong> · Final <strong id="mr-final">0.00</strong></div>
     </div>
     <div id="mr-kpas"></div>
@@ -1573,7 +1573,7 @@
       <div class="field"><label>Start Date</label><input type="date" id="ob-start"></div>
       <div class="field"><label>Target Completion</label><input type="date" id="ob-target"></div>
     </div>
-    <div style="font-size:.8rem;font-weight:700;color:var(--teal);margin:.8rem 0 .4rem;letter-spacing:.4px">CHECKLIST ITEMS</div>
+    <div style="font-size:.8rem;font-weight:700;color:var(--teal-ink);margin:.8rem 0 .4rem;letter-spacing:.4px">CHECKLIST ITEMS</div>
     <div id="ob-items"></div>
     <button class="bsm bsm-teal" style="margin-bottom:.7rem" onclick="APP.addChecklistItem()">＋ Add item</button>
     <div class="field"><label>Notes</label><textarea id="ob-notes" rows="2"></textarea></div>
@@ -1635,7 +1635,7 @@
 <!-- Issue / return modal -->
 <div class="overlay" id="issue-modal">
   <div class="modal"><h3 id="iss-title">📤 Issue Asset</h3>
-    <div id="iss-asset" style="font-weight:600;color:var(--teal);margin-bottom:.8rem"></div>
+    <div id="iss-asset" style="font-weight:600;color:var(--teal-ink);margin-bottom:.8rem"></div>
     <div class="field" id="iss-staff-wrap"><label>Issue to</label><select id="iss-staff" class="fi"></select></div>
     <div class="form-row" style="gap:.5rem">
       <div class="field"><label>Condition</label><select id="iss-cond" class="fi"><option>Good</option><option>Fair</option><option>Poor</option><option>Damaged</option></select></div>
@@ -1738,7 +1738,7 @@
     </div>
     <div class="field"><label>My Supervisor / Line Manager <span style="color:var(--red)">*</span></label><select id="ma-mgr" class="fi"></select></div>
     <div style="display:flex;justify-content:space-between;align-items:center;margin:1rem 0 .4rem">
-      <div style="font-size:.8rem;font-weight:700;color:var(--teal);letter-spacing:.4px">RATE YOURSELF (1–5)</div>
+      <div style="font-size:.8rem;font-weight:700;color:var(--teal-ink);letter-spacing:.4px">RATE YOURSELF (1–5)</div>
       <div style="font-size:.78rem">Weighting: <strong id="ma-wtot">0%</strong> · My score: <strong id="ma-score">0.00</strong></div>
     </div>
     <div id="ma-kpas"></div>
@@ -1787,7 +1787,7 @@
       <div class="field"><label>Line Manager</label><select id="pf-mgr" class="fi"></select></div>
     </div>
     <div style="display:flex;justify-content:space-between;align-items:center;margin:1rem 0 .4rem">
-      <div style="font-size:.8rem;font-weight:700;color:var(--teal);letter-spacing:.4px">KEY PERFORMANCE AREAS</div>
+      <div style="font-size:.8rem;font-weight:700;color:var(--teal-ink);letter-spacing:.4px">KEY PERFORMANCE AREAS</div>
       <div style="font-size:.78rem">Total weighting: <strong id="pf-wtot">0%</strong> · Final score: <strong id="pf-score">0.00</strong></div>
     </div>
     <div id="pf-kpas"></div>
@@ -1868,7 +1868,7 @@
 <!-- Payroll staff setup modal -->
 <div class="overlay" id="pay-modal">
   <div class="modal"><h3>₵ Pay Setup</h3>
-    <div id="pm-staff-name" style="font-weight:600;color:var(--teal);margin-bottom:.8rem"></div>
+    <div id="pm-staff-name" style="font-weight:600;color:var(--teal-ink);margin-bottom:.8rem"></div>
     <div class="form-row" style="gap:.5rem">
       <div class="field"><label>Basic Salary (GH₵/month)</label><input type="number" step="0.01" id="pm-basic"></div>
       <div class="field"><label>Provident Fund %</label><input type="number" step="0.1" id="pm-tier3"></div>
@@ -1889,7 +1889,7 @@
     <button class="bsm bsm-teal" style="margin-bottom:.6rem" onclick="APP.addAllowRow()">＋ Add Allowance</button>
     <textarea id="pm-allow" style="display:none"></textarea>
     <div class="field"><label>Designation (shown on payslip)</label><input type="text" id="pm-designation" placeholder="e.g. Transport Officer"></div>
-    <div style="font-size:.74rem;font-weight:700;color:var(--teal);margin:.6rem 0 .3rem;letter-spacing:.4px">EARNINGS (this month)</div>
+    <div style="font-size:.74rem;font-weight:700;color:var(--teal-ink);margin:.6rem 0 .3rem;letter-spacing:.4px">EARNINGS (this month)</div>
     <div class="row" style="display:flex;gap:.5rem;flex-wrap:wrap">
       <div class="field" style="flex:1;min-width:120px"><label>Arrears</label><input type="number" step="0.01" id="pm-arrears" value="0"></div>
       <div class="field" style="flex:1;min-width:120px"><label>Incentives</label><input type="number" step="0.01" id="pm-incentives" value="0"></div>
@@ -1915,7 +1915,7 @@
 <!-- Org chart node modal -->
 <div class="overlay" id="org-modal">
   <div class="modal"><h3>🌳 Position in Organogram</h3>
-    <div id="og-staff-name" style="font-weight:600;color:var(--teal);margin-bottom:.8rem"></div>
+    <div id="og-staff-name" style="font-weight:600;color:var(--teal-ink);margin-bottom:.8rem"></div>
     <div class="field"><label>Reports to (line manager)</label><select id="og-reports" class="fi"></select></div>
     <div class="field"><label>Position title</label><input type="text" id="og-title" placeholder="e.g. Transport Officer"></div>
     <div class="field"><label>Order among colleagues (lower = further left)</label><input type="number" id="og-order" value="100"></div>
@@ -1931,7 +1931,7 @@
 <!-- Leave date edit modal (staff, pending requests only) -->
 <div class="overlay" id="leave-edit-modal">
   <div class="modal"><h3>✏ Edit Leave Dates</h3>
-    <div style="font-weight:600;color:var(--teal);margin-bottom:.8rem">Type: <span id="le-type"></span></div>
+    <div style="font-weight:600;color:var(--teal-ink);margin-bottom:.8rem">Type: <span id="le-type"></span></div>
     <div class="form-row" style="gap:.5rem">
       <div class="field"><label>Start Date</label><input type="date" id="le-start" oninput="APP.updateLeaveEditDays()"></div>
       <div class="field"><label>End Date</label><input type="date" id="le-end" oninput="APP.updateLeaveEditDays()"></div>
