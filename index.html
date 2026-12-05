@@ -1412,6 +1412,18 @@
     </div>
   </nav>
 </section>
+<!-- Choose a new password (review item 38): shown after sign-in with a temporary or weak password; cannot be dismissed -->
+<div class="overlay" id="force-pw-modal" role="dialog" aria-modal="true" aria-labelledby="fpw-title">
+  <div class="modal"><h3 id="fpw-title">Choose a new password</h3>
+    <p id="fpw-why" style="font-size:.88rem;color:var(--text2);margin-bottom:1rem"></p>
+    <div class="field"><label for="fpw-new">New password</label><input type="password" id="fpw-new" autocomplete="new-password"></div>
+    <div class="field"><label for="fpw-confirm">Type it again</label><input type="password" id="fpw-confirm" autocomplete="new-password" onkeydown="if(event.key==='Enter')APP.saveForcePw()"></div>
+    <p style="font-size:.8rem;color:var(--text2)">At least 8 characters, with letters and numbers.</p>
+    <div id="fpw-msg" role="alert" style="color:var(--red);font-size:.85rem;min-height:1.2em;margin:.4rem 0"></div>
+    <div class="modal-foot"><button class="btn-add" style="margin:0" onclick="APP.saveForcePw()">Save password</button></div>
+  </div>
+</div>
+
 <div class="overlay" id="edit-modal">
   <div class="modal"><h3>Edit Staff Member</h3>
     <div class="field"><label>Full Name</label><input id="em-name"></div>

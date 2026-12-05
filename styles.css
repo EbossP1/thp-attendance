@@ -884,3 +884,15 @@ code{background:var(--surf2);padding:2px 5px;border-radius:4px;font-size:.76rem;
 .allow-row input.an{flex:2;min-width:140px}
 .allow-row input.aa{width:110px}
 .allow-row select.at{width:140px}
+
+/* ═══════════════════════════════════════════════
+   REVIEW FIXES (Dec 2026)
+═══════════════════════════════════════════════ */
+/* In-app dialogs (item 42) */
+.dlg h3{margin-bottom:.6rem}
+.dlg .dlg-body{font-size:.9rem;color:var(--text2);line-height:1.55}
+.dlg .dlg-body p{margin:0 0 .6rem}
+.dlg .dlg-in{width:100%;margin-top:.4rem}
+.dlg .dlg-err{color:var(--red);font-size:.82rem;min-height:1.1em;margin:.4rem 0}
+.dlg .dlg-danger{background:var(--red)!important}
+.dlg-overlay{z-index:900}

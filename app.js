@@ -69,6 +69,25 @@ async function hashPass(id,pass){
   return Array.from(new Uint8Array(buf)).map(b=>b.toString(16).padStart(2,'0')).join('');
 }
 function isHashed(p){return p&&p.length===64&&/^[0-9a-f]+$/.test(p);}
+/* ── Password rules (review item 38) ── at least 8 characters, with a letter and a number */
+const PASS_MIN=8;
+function passwordProblem(p){
+  p=String(p||'');
+  if(p.length<PASS_MIN)return 'Use at least '+PASS_MIN+' characters.';
+  if(!/[A-Za-z]/.test(p)||!/[0-9]/.test(p))return 'Use both letters and numbers.';
+  if(/^(password|12345678|thpghana|thp12345)/i.test(p))return 'That password is too easy to guess.';
+  return '';
+}
+/* A random temporary password, e.g. "K7MQ-4XPA" (no 0/O or 1/I to avoid mix-ups) */
+function tempPassword(){
+  const A='ABCDEFGHJKLMNPQRSTUVWXYZ',D='23456789',ALL=A+D;
+  const rnd=n=>{const b=new Uint32Array(n);crypto.getRandomValues(b);return[...b];};
+  let out;
+  do{out=rnd(8).map(x=>ALL[x%ALL.length]).join('');}while(!/[A-Z]/.test(out)||!/[0-9]/.test(out));
+  return out.slice(0,4)+'-'+out.slice(4);
+}
+/* Temporary or default passwords: the person must choose their own at sign-in */
+function isTempPassword(raw){return raw==='1234'||/^[A-Z0-9]{6}$/.test(raw)||/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(raw);}
 
 /* Session stored in localStorage: {id, token, expiresAt}
    Token is validated against the server Sessions sheet */
@@ -80,11 +99,16 @@ function getSession(){
   try{
     const s=JSON.parse(localStorage.getItem('thp_session')||'null');
     if(!s||!s.id||!s.token)return null;
-    if(s.expiresAt&&Date.now()>s.expiresAt){localStorage.removeItem('thp_session');return null;}
+    if(s.expiresAt&&Date.now()>s.expiresAt){localStorage.removeItem('thp_session');clearCachedData();return null;}
     return s;
   }catch(e){return null;}
 }
 function clearSession(){localStorage.removeItem('thp_session');}
+/* Review item 34: staff, attendance and leave data cached in the browser
+   is removed on sign-out (and when a session expires), so the next person
+   on a shared computer cannot read it. */
+const CACHED_DATA_KEYS=['thp_recs','thp_staff','thp_leave','thp_holidays','thp_delegation'];
+function clearCachedData(){CACHED_DATA_KEYS.forEach(k=>{try{localStorage.removeItem(k);}catch(e){}});}
 
 /* ── Trusted clock (review item 30) ──
    Clock-in and clock-out times used to come from the phone's own clock,
@@ -259,6 +283,55 @@ function closeAllSB(){
   const bd=$('sb-backdrop');if(bd)bd.classList.remove('on');
 }
 function closeModal(id){$(id).classList.remove('open');}
+
+/* ── In-app dialogs (review item 42) ──
+   Styled replacements for the browser's grey alert/confirm/prompt boxes.
+   askConfirm(title, text, okLabel, {danger, typeToConfirm}) → Promise<boolean>
+   askText(title, text, {placeholder, okLabel, required})     → Promise<string|null>
+   showInfoBox(title, html)                                   → Promise<void> */
+function _dlg({title,html,input,okLabel,cancelLabel,danger,typeWord,placeholder,required}){
+  return new Promise(res=>{
+    const ov=document.createElement('div');ov.className='overlay open dlg-overlay';
+    ov.setAttribute('role','dialog');ov.setAttribute('aria-modal','true');
+    const tid='dlg-t-'+Date.now();ov.setAttribute('aria-labelledby',tid);
+    const needInput=input||typeWord;
+    ov.innerHTML='<div class="modal dlg"><h3 id="'+tid+'"></h3><div class="dlg-body"></div>'
+      +(needInput?'<input class="fi dlg-in" autocomplete="off">':'')
+      +'<div class="dlg-err" role="alert"></div>'
+      +'<div class="modal-foot">'+(cancelLabel===false?'':'<button type="button" class="btn-cancel dlg-no"></button>')
+      +'<button type="button" class="btn-add dlg-yes" style="margin:0"></button></div></div>';
+    ov.querySelector('h3').textContent=title||'';
+    const body=ov.querySelector('.dlg-body');
+    if(html!==undefined)body.innerHTML=html;
+    const inp=ov.querySelector('.dlg-in');
+    if(inp){inp.placeholder=typeWord?('Type '+typeWord+' to confirm'):(placeholder||'');}
+    const yes=ov.querySelector('.dlg-yes'),no=ov.querySelector('.dlg-no'),err=ov.querySelector('.dlg-err');
+    yes.textContent=okLabel||'OK';if(danger)yes.classList.add('dlg-danger');
+    if(no)no.textContent=cancelLabel||'Cancel';
+    const prev=document.activeElement;
+    const done=v=>{ov.classList.remove('open');setTimeout(()=>ov.remove(),220);document.removeEventListener('keydown',key,true);try{prev&&prev.focus&&prev.focus();}catch(e){}res(v);};
+    const ok=()=>{
+      if(typeWord){if((inp.value||'').trim().toUpperCase()!==typeWord){err.textContent='Type '+typeWord+' exactly to confirm.';inp.focus();return;}return done(true);}
+      if(input){const v=(inp.value||'').trim();if(required&&!v){err.textContent='Please fill this in.';inp.focus();return;}return done(v);}
+      done(true);
+    };
+    const cancel=()=>done(input?null:false);
+    const key=e=>{if(e.key==='Escape'&&cancelLabel!==false){e.preventDefault();cancel();}else if(e.key==='Enter'&&(e.target===inp||e.target===yes)){e.preventDefault();ok();}
+      else if(e.key==='Tab'){const f=[...ov.querySelectorAll('button,input')];const i=f.indexOf(document.activeElement);
+        if(e.shiftKey&&i<=0){e.preventDefault();f[f.length-1].focus();}else if(!e.shiftKey&&i===f.length-1){e.preventDefault();f[0].focus();}}};
+    yes.addEventListener('click',ok);if(no)no.addEventListener('click',cancel);
+    document.addEventListener('keydown',key,true);
+    document.body.appendChild(ov);
+    setTimeout(()=>(inp||yes).focus(),60);
+  });
+}
+function askConfirm(title,text,okLabel,opts={}){
+  return _dlg({title,html:'<p>'+esc(text||'').replace(/\n/g,'<br>')+'</p>',okLabel:okLabel||'OK',danger:opts.danger,typeWord:opts.typeToConfirm});
+}
+function askText(title,text,opts={}){
+  return _dlg({title,html:text?'<p>'+esc(text).replace(/\n/g,'<br>')+'</p>':'',input:true,okLabel:opts.okLabel||'OK',placeholder:opts.placeholder,required:opts.required});
+}
+function showInfoBox(title,html){return _dlg({title,html,okLabel:'Done',cancelLabel:false});}
 function selectLeaveType(el){APP.selectLeave(el);}
 
 /* ── THEME — light only ── */
@@ -1265,10 +1338,10 @@ class App{
     if(!confirm('Sign out?'))return;
     const session=getSession();
     if(session) await API.logout(session.id, session.token);
-    clearSession();
-    this.user=null;
-    const loginEl=$('login-view');if(loginEl)loginEl.style.display='';
-    showView('login-view');
+    clearSession();clearCachedData();
+    this.user=null;this.records=[];this.staff={};this.leave=[];
+    // A fresh page load wipes anything else held in memory
+    location.reload();
   }
 
   _sessCheck(){
@@ -2170,7 +2243,7 @@ class App{
     if(!id||!name||!unit||!pass)return toast('Fill all required fields','err');
     if(this.staff[id])return toast('Staff ID exists','err');
     if(!/^THPG\/\d{2}\/\d{4}(-\d+)?$/i.test(id))return toast('Format: THPG/MM/YYYY','err');
-    if(pass.length<4)return toast('Min 4 char password','err');
+    {const pp=passwordProblem(pass);if(pp)return toast('Temporary password: '+pp,'err');}
     const color=avColor(name);
     const phoneVal=$('ns-phone')?.value.trim()||'';
     const staffData={name,unit,role,color,email,gender,supervisor,phone:phoneVal};
@@ -2221,23 +2294,52 @@ class App{
   }
   async adminResetPass(id){
     const s=this.staff[id];if(!s)return;
-    const newPass=prompt(`Reset password for ${s.name}?\nEnter new (min 4) or blank for "1234".`);
-    if(newPass===null)return;
-    const plainPass=newPass.trim()||'1234';
-    if(plainPass.length<4)return toast('Min 4 characters','err');
+    const ok=await askConfirm('Reset password for '+s.name+'?','A new temporary password will be created. '+s.name.split(' ')[0]+' will have to choose their own the next time they sign in.','Reset password');
+    if(!ok)return;
+    const plainPass=tempPassword();
     const r=await API.adminSetPassword(id,await hashPass(id,plainPass));
-    if(!r||!r.success)return toast('Reset failed: '+(r?.error||'server error'),'err');
+    if(!r||!r.success)return toast('Reset failed: '+esc(r?.error||'server error'),'err');
     this.audit('Password reset by admin','Security',s.name,id);
-    toast(`Password reset for ${s.name} ☁️`);
-    toast(`Tell ${s.name.split(' ')[0]}: new password is ${plainPass}`,'info');
+    showInfoBox('Password reset for '+s.name,
+      'Give '+esc(s.name.split(' ')[0])+' this temporary password in person or by phone call:'
+      +'<div style="font:700 1.5rem/1.2 ui-monospace,Consolas,monospace;letter-spacing:.12em;text-align:center;margin:1rem 0;padding:.8rem;border-radius:12px;background:var(--surf2);color:var(--navy)">'+plainPass+'</div>'
+      +'It works once: they will be asked to choose their own password straight away.');
   }
 
   _checkDefaultPass(prefix){
     const notice=$(prefix==='mgr'?'m-chpw-first-notice':'chpw-first-notice');
     if(!notice)return;
     const raw=this._loginRawPass||'';
-    const isDefault=raw==='1234'||/^[A-Z0-9]{6}$/.test(raw);
+    const isDefault=isTempPassword(raw);
     notice.style.display=isDefault?'flex':'none';
+    // Review item 38: a temporary, default or weak password must be replaced now
+    if(raw&&(isDefault||passwordProblem(raw)))this._openForcePw(isDefault);
+  }
+  _openForcePw(isTemp){
+    const m=$('force-pw-modal');if(!m)return;
+    $('fpw-why').textContent=isTemp
+      ?'You signed in with a temporary password. Please choose your own before you continue.'
+      :'Passwords now need at least '+PASS_MIN+' characters, with letters and numbers. Please choose a new one before you continue.';
+    $('fpw-new').value='';$('fpw-confirm').value='';$('fpw-msg').textContent='';
+    m.classList.add('open');setTimeout(()=>$('fpw-new')?.focus(),250);
+  }
+  async saveForcePw(){
+    const n=$('fpw-new').value,c=$('fpw-confirm').value,msg=$('fpw-msg');
+    const raw=this._loginRawPass||'';
+    const pp=passwordProblem(n);
+    if(pp){msg.textContent=pp;return;}
+    if(n!==c){msg.textContent='The two passwords do not match.';return;}
+    if(n===raw){msg.textContent='Choose a password different from the old one.';return;}
+    msg.textContent='Saving…';
+    const uid=this.user.id;
+    const r=await API.changePassword(uid,[raw,await hashPass(uid,raw)],await hashPass(uid,n));
+    if(r&&r.success){
+      this._loginRawPass=null;
+      closeModal('force-pw-modal');
+      ['chpw-first-notice','m-chpw-first-notice'].forEach(i=>{const e=$(i);if(e)e.style.display='none';});
+      this.audit('Password changed','Security',this.user.name||uid,'Chosen at sign-in');
+      toast('Password saved ✓');
+    } else msg.textContent=r?.error||'Could not save. Check your connection and try again.';
   }
 
   /* ═══════════════════════════════════════════
@@ -2288,7 +2390,7 @@ class App{
     const oldPass=$(pfx+'old').value.trim(),newPass=$(pfx+'new').value.trim(),confirmVal=$(pfx+'confirm').value.trim();
     const msgEl=$(pfx+'msg');msgEl.textContent='';
     if(!oldPass||!newPass||!confirmVal){msgEl.innerHTML='<span style="color:var(--red)">Fill all fields.</span>';return;}
-    if(newPass.length<4){msgEl.innerHTML='<span style="color:var(--red)">Min 4 characters.</span>';return;}
+    {const pp=passwordProblem(newPass);if(pp){msgEl.innerHTML='<span style="color:var(--red)">'+pp+'</span>';return;}}
     if(newPass!==confirmVal){msgEl.innerHTML='<span style="color:var(--red)">Don\'t match.</span>';return;}
     if(newPass===oldPass){msgEl.innerHTML='<span style="color:var(--red)">Must be different.</span>';return;}
 
@@ -6077,7 +6179,7 @@ const APP=new App();
     const result=await API.validateSession(id,token);
     if(!result||!result.success){
       // Invalid session — back to login
-      clearSession();
+      clearSession();clearCachedData();
       hideLoader();
       if(loginEl)loginEl.style.display='';
       return;
