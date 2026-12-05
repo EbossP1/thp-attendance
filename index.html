@@ -698,6 +698,19 @@
           <div id="m-contract-summary" class="contract-summary"></div>
           <div class="scr"><table><thead><tr><th>Staff</th><th>Unit</th><th>Contract Start</th><th>Contract End</th><th>Status</th><th style="width:120px">Actions</th></tr></thead><tbody id="m-contracts-body"></tbody></table></div>
         </div>
+        <div class="tcard" style="margin-top:1rem">
+          <div class="tcard-hdr">
+            <h4>Retirement</h4>
+            <div class="t-btns" style="flex-wrap:wrap;gap:.4rem;align-items:center">
+              <label for="m-ret-age" style="font-size:.76rem;color:var(--text2)">Retirement age</label>
+              <input class="fi" type="number" id="m-ret-age" min="50" max="75" style="width:70px">
+              <button class="bsm bsm-teal" onclick="APP.saveRetireAge('m-')">Save</button>
+            </div>
+          </div>
+          <div id="m-ret-summary" class="contract-summary"></div>
+          <div class="scr"><table><thead><tr><th>Staff</th><th>Unit</th><th>Date of Birth</th><th>Age</th><th>Retirement Date</th><th>Status</th></tr></thead><tbody id="m-ret-body"></tbody></table></div>
+          <div style="padding:.6rem 1rem;font-size:.76rem;color:var(--text3);line-height:1.6">Retirement date is the date of birth plus the retirement age. In Ghana the compulsory retirement age is 60, and SSNIT allows early pension from 55. Interns and National Service personnel are not listed. Staff with no date of birth are at the bottom: add it under Birthdays or HR Staff Files.</div>
+        </div>
         <div style="padding:.6rem 1rem;background:var(--surf2);border-radius:10px;font-size:.78rem;color:var(--text2);line-height:1.6;margin-top:1rem">
           <strong>💡 Note:</strong> 🔴 = expired or expiring within 30 days, 🟠 = within 60 days, 🟢 = beyond 60 days. Click "Edit" to set or update a staff member's contract dates.
         </div>
@@ -1316,6 +1329,19 @@
           <div id="a-contract-summary" class="contract-summary"></div>
           <div class="scr"><table><thead><tr><th>Staff</th><th>Unit</th><th>Contract Start</th><th>Contract End</th><th>Status</th><th style="width:120px">Actions</th></tr></thead><tbody id="a-contracts-body"></tbody></table></div>
         </div>
+        <div class="tcard" style="margin-top:1rem">
+          <div class="tcard-hdr">
+            <h4>Retirement</h4>
+            <div class="t-btns" style="flex-wrap:wrap;gap:.4rem;align-items:center">
+              <label for="a-ret-age" style="font-size:.76rem;color:var(--text2)">Retirement age</label>
+              <input class="fi" type="number" id="a-ret-age" min="50" max="75" style="width:70px">
+              <button class="bsm bsm-teal" onclick="APP.saveRetireAge('a-')">Save</button>
+            </div>
+          </div>
+          <div id="a-ret-summary" class="contract-summary"></div>
+          <div class="scr"><table><thead><tr><th>Staff</th><th>Unit</th><th>Date of Birth</th><th>Age</th><th>Retirement Date</th><th>Status</th></tr></thead><tbody id="a-ret-body"></tbody></table></div>
+          <div style="padding:.6rem 1rem;font-size:.76rem;color:var(--text3);line-height:1.6">Retirement date is the date of birth plus the retirement age. In Ghana the compulsory retirement age is 60, and SSNIT allows early pension from 55. Interns and National Service personnel are not listed. Staff with no date of birth are at the bottom: add it under Birthdays or HR Staff Files.</div>
+        </div>
         <div style="padding:.6rem 1rem;background:var(--surf2);border-radius:10px;font-size:.78rem;color:var(--text2);line-height:1.6;margin-top:1rem">
           <strong>💡 Note:</strong> 🔴 = expired or expiring within 30 days, 🟠 = within 60 days, 🟢 = beyond 60 days. Click "Edit" to set or update a staff member's contract dates.
         </div>
@@ -1490,7 +1516,8 @@
   <div class="modal"><h3>📄 Edit Contract Dates</h3>
     <div id="cm-staff-name" style="font-weight:600;color:var(--teal-ink);margin-bottom:.8rem"></div>
     <div class="field"><label for="cm-start">Contract Start Date</label><input type="date" id="cm-start"></div>
-    <div class="field"><label for="cm-end">Contract End Date</label><input type="date" id="cm-end"></div>
+    <div class="field"><label for="cm-end">Contract End Date</label><input type="date" id="cm-end" onchange="APP._cmRetireCheck()"></div>
+    <div id="cm-retire" style="font-size:.8rem;color:var(--text2);margin:.2rem 0 .4rem;line-height:1.5"></div>
     <input type="hidden" id="cm-id">
     <div id="cm-msg" style="font-size:.8rem;min-height:16px;margin-top:4px"></div>
     <div class="modal-foot">

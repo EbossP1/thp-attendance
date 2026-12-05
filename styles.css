@@ -942,3 +942,14 @@ html.big-text[data-theme="dark"]{--text2:#cbd5e1;--text3:#a7b3c6;--border:rgba(2
 .lcal tr:hover td.on{background:#3DBFB8}
 .lcal tr:hover td.pend{background:repeating-linear-gradient(45deg,rgba(245,166,35,.85) 0 4px,rgba(245,166,35,.45) 4px 8px)}
 .lcal tr:hover td.we{background:var(--surf2)}
+
+/* Leaving staff: reason picker and label on the staff card */
+.ex-reasons{border:none;padding:0;margin:.4rem 0 .8rem;display:grid;grid-template-columns:1fr 1fr;gap:.35rem .8rem}
+.ex-reasons legend{font-size:.78rem;font-weight:600;color:var(--text2);margin-bottom:.35rem}
+.ex-opt{display:flex;align-items:center;gap:.4rem;font-size:.86rem;cursor:pointer;padding:.35rem .5rem;border:1px solid var(--border,#e2e8f0);border-radius:8px}
+.ex-opt:has(input:checked){border-color:var(--teal-ink);background:rgba(61,191,184,.08)}
+.ex-sub{font-size:.85rem;color:var(--text2);margin:.2rem 0 .6rem}
+.s-exit{font-size:.74rem;color:var(--text2);margin:.2rem 0 .1rem}
+.dlg .field{display:block;margin-bottom:.7rem}
+.dlg .field label{display:block;font-size:.78rem;font-weight:600;color:var(--text2);margin-bottom:.3rem}
+.dlg .field .fi{width:100%;box-sizing:border-box}
