@@ -355,6 +355,46 @@ function _dlg({title,html,input,okLabel,cancelLabel,danger,typeWord,placeholder,
 function askConfirm(title,text,okLabel,opts={}){
   return _dlg({title,html:'<p>'+esc(text||'').replace(/\n/g,'<br>')+'</p>',okLabel:okLabel||'OK',danger:opts.danger,typeWord:opts.typeToConfirm});
 }
+/* Why someone is leaving: Resigned, Dismissed (fired), Retired, End of
+   contract or Other, with their last working day and an optional note.
+   Resolves {reason,date,note} or null when cancelled. */
+const EXIT_REASONS=['Resigned','Dismissed','Retired','End of contract','Other'];
+function askExit(name){
+  return new Promise(res=>{
+    const ov=document.createElement('div');ov.className='overlay open dlg-overlay';
+    ov.setAttribute('role','dialog');ov.setAttribute('aria-modal','true');ov.setAttribute('aria-labelledby','ex-t');
+    const today=new Date().toISOString().slice(0,10);
+    const lbl={Resigned:'Resigned',Dismissed:'Dismissed (fired)',Retired:'Retired','End of contract':'End of contract',Other:'Other'};
+    ov.innerHTML='<div class="modal dlg"><h3 id="ex-t"></h3>'
+      +'<p class="ex-sub"></p>'
+      +'<fieldset class="ex-reasons"><legend>Reason for leaving</legend>'
+      +EXIT_REASONS.map((r,i)=>'<label class="ex-opt"><input type="radio" name="ex-r" value="'+r+'"> '+lbl[r]+'</label>').join('')
+      +'</fieldset>'
+      +'<div class="field"><label for="ex-date">Last working day</label><input type="date" id="ex-date" class="fi" value="'+today+'"></div>'
+      +'<div class="field"><label for="ex-note">Note (optional)</label><input type="text" id="ex-note" class="fi" maxlength="200" placeholder="For example: notice given on 1 Nov"></div>'
+      +'<div class="dlg-err" role="alert"></div>'
+      +'<div class="modal-foot"><button type="button" class="btn-cancel dlg-no">Cancel</button><button type="button" class="btn-add dlg-yes dlg-danger" style="margin:0">Deactivate</button></div></div>';
+    ov.querySelector('h3').textContent='Deactivate '+(name||'staff member');
+    ov.querySelector('.ex-sub').textContent='They will no longer be able to sign in or clock in. All their records, leave history and appraisals are kept.';
+    const err=ov.querySelector('.dlg-err'),prev=document.activeElement;
+    const done=v=>{ov.classList.remove('open');setTimeout(()=>ov.remove(),220);document.removeEventListener('keydown',key,true);try{prev&&prev.focus&&prev.focus();}catch(e){}res(v);};
+    const ok=()=>{
+      const r=ov.querySelector('input[name="ex-r"]:checked');
+      const date=ov.querySelector('#ex-date').value;
+      const note=(ov.querySelector('#ex-note').value||'').trim();
+      if(!r){err.textContent='Choose a reason for leaving.';return;}
+      if(!date){err.textContent='Enter the last working day.';return;}
+      if(r.value==='Other'&&!note){err.textContent='Add a short note for "Other".';ov.querySelector('#ex-note').focus();return;}
+      done({reason:r.value,date,note});
+    };
+    const key=e=>{if(e.key==='Escape'){e.preventDefault();done(null);}};
+    ov.querySelector('.dlg-yes').addEventListener('click',ok);
+    ov.querySelector('.dlg-no').addEventListener('click',()=>done(null));
+    document.addEventListener('keydown',key,true);
+    document.body.appendChild(ov);
+    setTimeout(()=>ov.querySelector('input[name="ex-r"]').focus(),60);
+  });
+}
 function askText(title,text,opts={}){
   return _dlg({title,html:text?'<p>'+esc(text).replace(/\n/g,'<br>')+'</p>':'',input:true,okLabel:opts.okLabel||'OK',placeholder:opts.placeholder,required:opts.required});
 }
@@ -2475,7 +2515,7 @@ class App{
     if(!ent.length){grid.innerHTML='<div class="empty"><div class="empty-ico">👥</div>No staff</div>';return;}
     grid.innerHTML=ent.map(([id,s])=>{
       const col=s.color||avColor(s.name);
-      return`<div class="scard"${s.active===false?' style="opacity:.55"':''}><div class="scard-top"><div class="av" style="background:${col}">${ini(s.name)}</div><div class="s-info"><div class="s-name">${esc(s.name)}</div><div class="s-id">${id}</div></div></div><div class="s-meta"><span class="s-unit">${esc(s.unit||'—')}</span><span class="s-role-badge role-${s.role||'staff'}">${roleLabel(s.role)}</span></div><div class="scard-btns"><button class="btn-edit" onclick="APP.openEdit('${id}')">✏ Edit</button><button class="btn-edit" style="background:rgba(245,166,35,.1);border-color:rgba(245,166,35,.2);color:var(--gold)" onclick="APP.adminResetPass('${id}')">🔑 Reset</button><button class="btn-edit" style="background:${s.active===false?'rgba(22,163,74,.12);color:#16a34a':'rgba(100,116,139,.12);color:var(--text2)'}" onclick="APP.toggleStaffActive('${id}')">${s.active===false?'↩ Reactivate':'⏸ Deactivate'}</button><button class="btn-del" onclick="APP.delStaff('${id}')">🗑</button></div></div>`;
+      return`<div class="scard"${s.active===false?' style="opacity:.55"':''}><div class="scard-top"><div class="av" style="background:${col}">${ini(s.name)}</div><div class="s-info"><div class="s-name">${esc(s.name)}</div><div class="s-id">${id}</div></div></div><div class="s-meta"><span class="s-unit">${esc(s.unit||'—')}</span><span class="s-role-badge role-${s.role||'staff'}">${roleLabel(s.role)}</span></div>${s.active===false?`<div class="s-exit">${esc(String(s.exitReason||'Left').split(' — ')[0])}${s.exitDate?' · '+fmtISO(String(s.exitDate).slice(0,10)):''}</div>`:''}<div class="scard-btns"><button class="btn-edit" onclick="APP.openEdit('${id}')">✏ Edit</button><button class="btn-edit" style="background:rgba(245,166,35,.1);border-color:rgba(245,166,35,.2);color:var(--gold)" onclick="APP.adminResetPass('${id}')">🔑 Reset</button><button class="btn-edit" style="background:${s.active===false?'rgba(22,163,74,.12);color:#16a34a':'rgba(100,116,139,.12);color:var(--text2)'}" onclick="APP.toggleStaffActive('${id}')">${s.active===false?'↩ Reactivate':'⏸ Deactivate'}</button><button class="btn-del" onclick="APP.delStaff('${id}')">🗑</button></div></div>`;
     }).join('');
   }
   async addStaff(){
@@ -2819,11 +2859,13 @@ class App{
         +row('Employment Type',st.employmentType||'Staff')
         +row('Date Joined',st.dateJoined?fmtISO(st.dateJoined):'')
         +row('Reporting Manager',this._sName(st.supervisor))
-        +row('Role',roleLabel(st.role));
+        +row('Role',roleLabel(st.role))
+        +(st.active===false?row('Left',(st.exitReason||'Reason not recorded')+(st.exitDate?' · last day '+fmtISO(String(st.exitDate).slice(0,10)):'')):'');
       h+=sec('CONTRACT &amp; PROBATION')
         +row('Contract Start',st.contractStart?fmtISO(st.contractStart):'')
         +row('Contract End',st.contractEnd?fmtISO(st.contractEnd):'')
         +row('Contract Status',{html:'<span class="c-flag '+cf.cls+'">'+esc(cf.label)+'</span>'})
+        +(()=>{const ri=this._retireEligible(st)?this._retireInfo(f.dob):null;return ri?row('Retirement Date',{html:esc(fmtISO(ri.iso))+' <span class="c-flag '+ri.cls+'">'+esc(ri.label)+'</span>'}):'';})()
         +row('Probation Status',f.probation_status||'N/A')
         +row('Probation Ends',f.probation_end?fmtISO(f.probation_end):'')
         +row('Date Confirmed',f.confirmed_date?fmtISO(f.confirmed_date):'');
@@ -3778,7 +3820,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const id=$('m-bd-staff')?.value,dob=$('m-bd-dob')?.value;
     if(!id||!dob)return toast('Select staff and date','err');
     const r=await API._upsert('hr_staff_files',[{staff_id:id,dob}]);
-    if(r){toast('Date of birth saved ✓');this.renderBirthdays('m-');this.renderHRDash('m-');}
+    if(r){toast('Date of birth saved ✓');this._dobAt=0;this.renderBirthdays('m-');this.renderHRDash('m-');}
     else toast('Save failed: '+(API.lastError||'unknown error'),'err');
   }
   async uploadHRPhoto(){
@@ -6147,20 +6189,20 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const s=this.staff[id];if(!s)return;
     const isActive=s.active!==false;
     if(isActive){
-      if(!(await askConfirm('Please confirm','Deactivate '+s.name+'?\n\nThey will no longer be able to sign in or clock in, but all their\nrecords, leave history and appraisals are kept.')))return;
-      const reason=await askText('Reason for leaving','For example: resignation, end of contract.',{okLabel:'Deactivate'});
-      if(reason===null)return;
+      const ex=await askExit(s.name);
+      if(!ex)return;
+      const reason=ex.reason+(ex.note?' — '+ex.note:'');
       const r=await API._update('staff','id=eq.'+encodeURIComponent(id),
-        {active:false,exit_date:new Date().toISOString().slice(0,10),exit_reason:String(reason||'').trim()});
+        {active:false,exit_date:ex.date,exit_reason:reason});
       if(r===null)return toast('Failed: '+(API.lastError||''),'err');
-      s.active=false;this._cacheS();
-      this.audit('Staff deactivated','Staff',s.name,String(reason||''));
-      toast(s.name+' deactivated — records kept');
+      s.active=false;s.exitDate=ex.date;s.exitReason=reason;this._cacheS();
+      this.audit('Staff deactivated','Staff',s.name,reason+' · last day '+ex.date);
+      toast(s.name+' marked as '+ex.reason.toLowerCase()+' — records kept');
     } else {
       if(!(await askConfirm('Please confirm','Reactivate '+s.name+'?\n\nThey will be able to sign in and clock in again.')))return;
       const r=await API._update('staff','id=eq.'+encodeURIComponent(id),{active:true,exit_date:null,exit_reason:''});
       if(r===null)return toast('Failed: '+(API.lastError||''),'err');
-      s.active=true;this._cacheS();
+      s.active=true;s.exitDate='';s.exitReason='';this._cacheS();
       this.audit('Staff reactivated','Staff',s.name,'');
       toast(s.name+' reactivated');
     }
@@ -6310,6 +6352,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       `<div class="cs-box"><div class="cs-num" style="color:#d97706">${amber}</div><div class="cs-lbl">Within 60 Days</div></div>`+
       `<div class="cs-box"><div class="cs-num" style="color:#16a34a">${green}</div><div class="cs-lbl">Active</div></div>`+
       `<div class="cs-box"><div class="cs-num" style="color:var(--text3)">${nodate}</div><div class="cs-lbl">No Date Set</div></div>`;
+    this.renderRetirement(p);
     if(!list.length){body.innerHTML='<tr><td colspan="6"><div class="empty"><div class="empty-ico">📭</div>No staff found</div></td></tr>';return;}
     body.innerHTML=list.map(([id,s])=>{
       const f=this._contractFlag(s.contractEnd);
@@ -6323,6 +6366,91 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
         `<td><button class="bsm bsm-navy" onclick="APP.openContractModal('${id}')">✏ Edit</button></td></tr>`;
     }).join('');
   }
+  /* ── Retirement ──
+     Retirement date = date of birth + retirement age. Ghana's compulsory
+     retirement age is 60 (SSNIT allows early pension from 55). The age is
+     kept in settings (key retirement_age) so HR can change it. Dates of
+     birth come from hr_staff_files. Interns and National Service are left
+     out. */
+  _retireAge(){const n=parseInt(this.settings&&this.settings.retirement_age,10);return n>=50&&n<=75?n:60;}
+  _retireInfo(dob){
+    if(!dob)return null;
+    const d=new Date(String(dob).slice(0,10)+'T00:00:00');if(isNaN(d))return null;
+    const age=this._retireAge();
+    const rd=new Date(d);rd.setFullYear(d.getFullYear()+age);
+    const now=new Date();now.setHours(0,0,0,0);
+    let cur=now.getFullYear()-d.getFullYear();
+    if(now<new Date(now.getFullYear(),d.getMonth(),d.getDate()))cur--;
+    const days=Math.round((rd-now)/86400000);
+    const pad=n=>String(n).padStart(2,'0');
+    const iso=rd.getFullYear()+'-'+pad(rd.getMonth()+1)+'-'+pad(rd.getDate());
+    const mo=Math.max(1,Math.round(days/30.44));
+    let cls,label;
+    if(days<0){cls='red';label='⚠ Past retirement age';}
+    else if(days<=183){cls='red';label='🔴 Retires in '+(days<31?days+'d':mo+' months');}
+    else if(days<=365){cls='amber';label='🟠 Retires in '+mo+' months';}
+    else if(days<=365*5){cls='green';label='Retires in '+(days/365.25).toFixed(1)+' yrs';}
+    else{cls='none';label=Math.floor(days/365.25)+' yrs to go';}
+    return{iso,days,age:cur,cls,label,retireAge:age};
+  }
+  _retireEligible(s){return s&&(s.role||'')!=='admin'&&s.active!==false&&!/intern|national service/i.test(s.employmentType||'');}
+  async _loadDobs(force){
+    if(!force&&this._dobMap&&Date.now()-(this._dobAt||0)<120000)return this._dobMap;
+    const files=await API._get('hr_staff_files','select=staff_id,dob');
+    if(files){this._dobMap={};files.forEach(f=>{if(f.dob)this._dobMap[f.staff_id]=f.dob;});this._dobAt=Date.now();}
+    return this._dobMap||{};
+  }
+  async renderRetirement(prefix){
+    const p=prefix||'a-';
+    const body=$(p+'ret-body');if(!body)return;
+    const ageEl=$(p+'ret-age');if(ageEl&&document.activeElement!==ageEl)ageEl.value=this._retireAge();
+    const dobs=await this._loadDobs();
+    const q=($(p+'contract-search')?.value||'').trim().toLowerCase();
+    let list=Object.entries(this.staff).filter(([id,s])=>this._retireEligible(s));
+    if(q)list=list.filter(([id,s])=>id.toLowerCase().includes(q)||(s.name||'').toLowerCase().includes(q));
+    const rows=list.map(([id,s])=>({id,s,dob:dobs[id]||'',r:this._retireInfo(dobs[id])}));
+    rows.sort((a,b)=>{if(!a.r&&!b.r)return a.s.name.localeCompare(b.s.name);if(!a.r)return 1;if(!b.r)return -1;return a.r.days-b.r.days;});
+    const n12=rows.filter(x=>x.r&&x.r.days<=365).length;
+    const n5=rows.filter(x=>x.r&&x.r.days>365&&x.r.days<=365*5).length;
+    const nod=rows.filter(x=>!x.r).length;
+    const sum=$(p+'ret-summary');
+    if(sum)sum.innerHTML=
+      `<div class="cs-box"><div class="cs-num" style="color:#dc2626">${n12}</div><div class="cs-lbl">Within 12 Months</div></div>`+
+      `<div class="cs-box"><div class="cs-num" style="color:#16a34a">${n5}</div><div class="cs-lbl">In 1 to 5 Years</div></div>`+
+      `<div class="cs-box"><div class="cs-num" style="color:var(--text3)">${nod}</div><div class="cs-lbl">No Date of Birth</div></div>`;
+    if(!rows.length){body.innerHTML='<tr><td colspan="6"><div class="empty"><div class="empty-ico">📭</div>No staff found</div></td></tr>';return;}
+    body.innerHTML=rows.map(x=>{
+      const st=x.r?`<span class="c-flag ${x.r.cls}">${esc(x.r.label)}</span>`:'<span class="c-flag none">No date of birth</span>';
+      return `<tr><td><strong>${esc(x.s.name)}</strong><br><span style="font-size:.72rem;color:var(--text3)">${esc(x.id)}</span></td>`+
+        `<td style="font-size:.8rem">${esc(x.s.unit||'—')}</td>`+
+        `<td style="font-size:.8rem">${x.dob?fmtISO(String(x.dob).slice(0,10)):'—'}</td>`+
+        `<td style="font-size:.8rem">${x.r?x.r.age:'—'}</td>`+
+        `<td style="font-size:.8rem">${x.r?fmtISO(x.r.iso):'—'}</td>`+
+        `<td>${st}</td></tr>`;
+    }).join('');
+  }
+  async saveRetireAge(prefix){
+    const v=parseInt($(prefix+'ret-age')?.value,10);
+    if(!(v>=50&&v<=75))return toast('Enter an age between 50 and 75','err');
+    const old=this._retireAge();
+    const r=await API._upsert('settings',[{key:'retirement_age',value:String(v),updated_at:new Date().toISOString()}]);
+    if(!r)return toast('Save failed: '+(API.lastError||'unknown error'),'err');
+    this.settings=this.settings||{};this.settings.retirement_age=String(v);
+    this.audit('Retirement age changed','HR','',old+' → '+v);
+    toast('Retirement age saved ✓');
+    this.renderRetirement('a-');this.renderRetirement('m-');
+  }
+  async _cmRetireCheck(){
+    const el=$('cm-retire');if(!el)return;
+    const id=$('cm-id').value;
+    const dobs=await this._loadDobs();
+    const r=this._retireInfo(dobs[id]);
+    if(!r){el.innerHTML='<span style="color:var(--text3)">Retirement date: no date of birth on file.</span>';return;}
+    const end=$('cm-end').value;
+    let h='Retirement date: <strong>'+fmtISO(r.iso)+'</strong> (age '+r.retireAge+')';
+    if(end&&end>r.iso)h+='<br><span style="color:#d97706">⚠ This contract ends after the retirement date.</span>';
+    el.innerHTML=h;
+  }
   openContractModal(id){
     const s=this.staff[id];if(!s)return;
     $('cm-id').value=id;
@@ -6330,6 +6458,8 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     $('cm-start').value=s.contractStart?String(s.contractStart).slice(0,10):'';
     $('cm-end').value=s.contractEnd?String(s.contractEnd).slice(0,10):'';
     $('cm-msg').textContent='';
+    if($('cm-retire'))$('cm-retire').textContent='';
+    this._cmRetireCheck();
     $('contract-modal').classList.add('open');
   }
   async saveContract(){
