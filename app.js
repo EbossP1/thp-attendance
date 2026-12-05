@@ -1419,8 +1419,19 @@ class App{
       return toast('Fill in your trip dates below and register.','info');
     }
 
-    if(isWeekend(now))return _bail('Not allowed on weekends.');
-    if(isHoliday(now)){const hName=getHolidayName(now);return _bail(`Today is a public holiday${hName?' — '+hName:''}.`,'info');}
+    /* F4: on weekends and public holidays only field work can be recorded,
+       with a reason, and the supervisor confirms it in Team Records. */
+    let offDayNote='';
+    if(isWeekend(now)||isHoliday(now)){
+      const what=isWeekend(now)?'weekend':'public holiday';
+      if(workMode!=='Field'){
+        const hName=isHoliday(now)?getHolidayName(now):'';
+        return _bail(`Today is a ${what}${hName?' — '+hName:''}. If you are working in the field, choose "Field" and clock in again.`,'info');
+      }
+      const why=await askText('Field work on a '+what,'Where are you working and why? Your supervisor will be asked to confirm this day.',{okLabel:'Clock in',required:true,placeholder:'e.g. Community meeting in Atebubu'});
+      if(!why)return _bail('Not clocked in.','info');
+      offDayNote=why;
+    }
     if(this.records.find(r=>r.id===this.user.id&&!r.out))return _bail('Already clocked in');
     const todayStr=now.toISOString().slice(0,10);
     const alreadyToday=this.records.find(r=>r.id===this.user.id&&((r.date||r.in||'').slice(0,10)===todayStr||(r.in&&new Date(r.in).toISOString().slice(0,10)===todayStr)));
@@ -1432,11 +1443,13 @@ class App{
     if(onLeave)return _bail(`On approved ${onLeave.type} today.`,'info');
 
     const unit=(this.user.unit||'').trim();
-    const rec={date:fmtD(now.toISOString()),id:this.user.id,name:this.user.name,unit,in:now.toISOString(),out:null,hours:null,status:'Active',work_mode:workMode};
+    const rec={date:fmtD(now.toISOString()),id:this.user.id,name:this.user.name,unit,in:now.toISOString(),out:null,hours:null,status:'Active',
+      work_mode:offDayNote?'Field · '+(isWeekend(now)?'weekend':'holiday')+' · to confirm':workMode};
 
     /* SERVER FIRST */
     const result=await API.saveRecord(rec);
     if(!result||!result.success){if(ciBtn)ciBtn.disabled=false;toast('Server error — try again','err');return;}
+    if(offDayNote)this.audit('Field work on a day off','Attendance',this.user.name,fmtD(now.toISOString())+': '+offDayNote);
 
     this.records.push(rec);this._cacheR();
     $(p+'btn-ci').disabled=true;$(p+'btn-co').disabled=false;this._sess(true);this._stats();
@@ -1755,7 +1768,24 @@ class App{
     this._updateSortHeaders('mgr-table',this._sort.mgr);
     const body=$('mgr-recs-body');
     if(!recs.length){body.innerHTML='<tr><td colspan="6"><div class="empty"><div class="empty-ico">📭</div>No records</div></td></tr>';return;}
-    body.innerHTML=recs.map(r=>`<tr><td>${fmtD(r.date||r.in)}</td><td><strong>${esc(r.name)}</strong></td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'<span style="color:var(--teal-ink)">Active</span>'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td></tr>`).join('');
+    const uid=this.user.id;
+    body.innerHTML=recs.map(r=>{
+      const toConfirm=/to confirm/.test(r.work_mode||'')&&(this.staff[r.id]?.supervisor===uid||this._seesAllStaff());
+      return `<tr><td>${fmtD(r.date||r.in)}</td><td><strong>${esc(r.name)}</strong>${this._wmBadge(r)}${toConfirm?` <button class="bsm bsm-teal" onclick="APP.confirmFieldDay('${esc(r.id)}','${esc(r.in)}')">✓ Confirm</button>`:''}</td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'<span style="color:var(--teal-ink)">Active</span>'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td></tr>`;}).join('');
+  }
+  /* F4: supervisor confirms (or queries) weekend / holiday field work */
+  async confirmFieldDay(staffId,inISO){
+    const r=this.records.find(x=>x.id===staffId&&x.in===inISO);if(!r)return;
+    const ok=await askConfirm('Confirm field work?',r.name+' recorded field work on '+fmtD(r.date||r.in)+'. Confirm this was agreed work?','Confirm');
+    if(!ok)return;
+    const mode=String(r.work_mode||'Field').replace('to confirm','confirmed by '+(this.user.name||'').split(' ')[0]);
+    const rows=await API._get('attendance','staff_id=eq.'+encodeURIComponent(staffId)+'&clock_in=eq.'+encodeURIComponent(inISO)+'&limit=1');
+    if(!rows||!rows.length)return toast('Record not found on the server','err');
+    const u=await API._update('attendance','id=eq.'+rows[0].id,{work_mode:mode});
+    if(u===null)return toast('Could not confirm: '+esc(API.lastError||''),'err');
+    r.work_mode=mode;this._cacheR();
+    this.audit('Field work confirmed','Attendance',r.name,fmtD(r.date||r.in));
+    toast('Confirmed ✓');this.renderMgrRecs();
   }
   setMgrFilter(key,val,el){this._mgrFilter[key]=val;el.closest('.filter-chips').querySelectorAll('.chip').forEach(c=>c.classList.remove('active'));el.classList.add('active');this.renderMgrRecs();}
   clearMgrFilters(){this._mgrFilter={status:''};if($('mgr-srch'))$('mgr-srch').value='';if($('mgr-mth'))$('mgr-mth').value='';document.querySelectorAll('#m-recs .chip').forEach(c=>c.classList.remove('active'));document.querySelector('#m-recs .chip-all')?.classList.add('active');this.renderMgrRecs();}
