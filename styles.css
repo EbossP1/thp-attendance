@@ -916,3 +916,7 @@ code{background:var(--surf2);padding:2px 5px;border-radius:4px;font-size:.76rem;
 .pv-until{display:block;margin:.25rem auto 0;font-size:.72rem;padding:.15rem .25rem;border:1px solid var(--border);border-radius:6px;background:var(--input-bg);color:var(--text);max-width:120px}
 .pv-until[hidden]{display:none}
 .priv-exp{font-size:.72rem;color:var(--red);margin-top:.15rem}
+.priv-table td:first-child{min-width:190px}
+.priv-table td:first-child .bsm{white-space:nowrap;font-size:.74rem;padding:.2rem .55rem}
+.priv-table th{white-space:nowrap}
+.pv-until{max-width:104px;font-size:.7rem}
