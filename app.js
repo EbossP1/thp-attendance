@@ -3421,14 +3421,31 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     else toast('Save failed — '+esc(API.lastError||'reason unknown'),'err');
   }
 
+  /* ── THP print branding (review item 47): the same navy header band and
+     footer as the THP-blue emails, for printouts and PDF exports ── */
+  _printBrandCSS(){return `
+      .thp-band{background:#2D3592;color:#fff;border-radius:10px 10px 0 0;padding:14px 18px;display:flex;align-items:center;gap:14px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+      .thp-band img{width:38px;height:38px;border-radius:6px;background:#fff}
+      .thp-band .t1{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:#3DBFB8;font-weight:700}
+      .thp-band .t2{font-size:16px;font-weight:700;margin-top:2px}
+      .thp-rule{height:4px;background:#3DBFB8;margin:0 0 6px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+      .thp-sub{font-size:9px;color:#64748b;margin:0 0 10px}
+      .thp-foot{margin-top:18px;border-top:1px solid #e2e8f0;padding-top:8px;font-size:8.5px;color:#64748b;text-align:center}`;}
+  _printBand(title,sub){
+    const logo=document.querySelector('.lc-logo')?.src||'';
+    return `<div class="thp-band">${logo?`<img src="${esc(logo)}" alt="">`:''}<div><div class="t1">The Hunger Project — Ghana</div><div class="t2">${esc(title)}</div></div></div>
+      <div class="thp-rule"></div>${sub?`<div class="thp-sub">${esc(sub)}</div>`:''}`;
+  }
+  _printFoot(){return `<div class="thp-foot">The Hunger Project — Ghana · Confidential: for internal use only · attendance.thpghana.org</div>`;}
+
   /* ── Generic branded table print ── */
   printSection(panelId,title){
     const tbl=document.querySelector('#'+panelId+' .scr table');
     if(!tbl)return toast('Nothing to print','err');
     const w=window.open('','_blank');
-    w.document.write(`<html><head><title>${title} — THP-Ghana</title><style>
+    w.document.write(`<html><head><title>${esc(title)} — THP-Ghana</title><style>
       body{font-family:'Segoe UI',Arial,sans-serif;color:#1e293b;font-size:11px;padding:10mm}
-      h1{font-size:15px;color:#2D3592;border-bottom:3px solid #2D3592;padding-bottom:8px;margin:0 0 4px}
+      ${this._printBrandCSS()}
       .meta{font-size:9px;color:#64748b;margin-bottom:10px}
       table{width:100%;border-collapse:collapse;font-size:10px}
       th{background:#2D3592;color:#fff;padding:6px;text-align:left;font-size:9.5px}
@@ -3439,9 +3456,9 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       .hr-doc-chip{font-size:9px}
       @media print{.no-print{display:none}}
     </style></head><body>
-    <h1>The Hunger Project — Ghana · ${title}</h1>
-    <div class="meta">Generated ${new Date().toLocaleString('en-GB')} · by ${esc(this.user.name)}</div>
+    ${this._printBand(title,'Generated '+new Date().toLocaleString('en-GB')+' · by '+(this.user.name||''))}
     ${tbl.outerHTML}
+    ${this._printFoot()}
     <div class="no-print" style="margin-top:14px"><button onclick="window.print()" style="padding:8px 20px;background:#2D3592;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:600">🖨 Print</button>
     <button onclick="window.close()" style="padding:8px 20px;background:#ef4444;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:600;margin-left:8px">✕ Close</button></div>
     </body></html>`);
