@@ -905,3 +905,14 @@ code{background:var(--surf2);padding:2px 5px;border-radius:4px;font-size:.76rem;
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
 }
+/* Privileges screen (items 31, 46, F6) */
+.priv-table td{vertical-align:top}
+.priv-table .priv-unit td{background:var(--surf2);font-weight:700;font-size:.78rem;color:var(--navy);letter-spacing:.04em;text-transform:uppercase;padding:.45rem 1rem}
+[data-theme="dark"] .priv-table .priv-unit td{color:var(--teal-ink)}
+.priv-cell{display:inline-flex;padding:.3rem;cursor:pointer}
+.priv-cell input{width:18px;height:18px;cursor:pointer}
+.priv-blocked{opacity:.4;cursor:not-allowed}
+.priv-blocked input{cursor:not-allowed}
+.pv-until{display:block;margin:.25rem auto 0;font-size:.72rem;padding:.15rem .25rem;border:1px solid var(--border);border-radius:6px;background:var(--input-bg);color:var(--text);max-width:120px}
+.pv-until[hidden]{display:none}
+.priv-exp{font-size:.72rem;color:var(--red);margin-top:.15rem}

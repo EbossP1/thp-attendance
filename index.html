@@ -424,7 +424,7 @@
           <button class="nav-item" id="nav-mgr-leave" onclick="showPanel('m-leave','sb-mgr',event);APP.loadLeave()"><span class="ico">🏖</span><span id="nav-mgr-leave-text">Leave Review</span><span class="notif-badge" id="badge-mgr-leave"></span></button>
           <button class="nav-item" id="nav-mgr-history" onclick="showPanel('m-leave-history','sb-mgr',event);APP.renderLeaveHistory()"><span class="ico">📒</span>Leave History</button>
           <button class="nav-item" onclick="showPanel('m-torate','sb-mgr',event);APP.renderToRate()"><span class="ico">📝</span>Appraisals to Rate<span class="nv-badge" id="badge-myapr"></span></button>
-          <button class="nav-item" id="nav-mgr-report" onclick="showPanel('m-report','sb-mgr',event);APP.renderMgrReport()"><span class="ico">📈</span>Reports</button>
+          <button class="nav-item hr-tab" id="nav-mgr-report" onclick="showPanel('m-report','sb-mgr',event);APP.renderMgrReport()"><span class="ico">📈</span>Reports</button>
           <button class="nav-item cl-only-tab" id="nav-mgr-deleg" onclick="showPanel('m-delegation','sb-mgr',event);APP.renderDelegation('m-')"><span class="ico">🔄</span>Delegation</button>
         </div>
       </div>
@@ -577,7 +577,7 @@
         </div>
       </div>
       <div id="m-recs" class="panel">
-        <div class="pg-hdr"><h2>Team Records</h2><p>Attendance records for your unit</p></div>
+        <div class="pg-hdr"><h2>Team Records</h2><p>Attendance for the people who report to you</p></div>
         <div class="tcard">
           <div class="tcard-hdr"><h4>Records</h4><div class="t-btns"><input class="fi" type="month" id="mgr-mth" oninput="APP.renderMgrRecs()" style="width:130px"><button class="bsm bsm-navy" onclick="APP.exportCSV('manager')">📊 Export</button></div></div>
           <div class="filter-bar">
@@ -1033,7 +1033,7 @@
       <button class="mob-tab" onclick="showPanel('m-payslip','sb-mgr',event);APP.renderMyPayslips('m-')"><span class="mico">🧾</span>Payslips</button>
       <button class="mob-tab" onclick="showPanel('m-leave','sb-mgr',event);APP.loadLeave();APP._setMobTab('mob-nav-mgr',4)"><span class="mico">🏖</span><span class="mob-notif" id="mob-badge-mgr-leave"></span><span id="mob-mgr-leave-text">Review</span></button>
       <button class="mob-tab" onclick="showPanel('m-leave-history','sb-mgr',event);APP.renderLeaveHistory();APP._setMobTab('mob-nav-mgr',5)"><span class="mico">📒</span>History</button>
-      <button class="mob-tab" id="mob-mgr-report" onclick="showPanel('m-report','sb-mgr',event);APP.renderMgrReport();APP._setMobTab('mob-nav-mgr',6)"><span class="mico">📈</span>Reports</button>
+      <button class="mob-tab hr-tab" id="mob-mgr-report" onclick="showPanel('m-report','sb-mgr',event);APP.renderMgrReport();APP._setMobTab('mob-nav-mgr',6)"><span class="mico">📈</span>Reports</button>
       <button class="mob-tab contract-tab" onclick="showPanel('m-contracts','sb-mgr',event);APP.renderContracts('m-')"><span class="mico">📄</span>Contracts</button>
       <button class="mob-tab hr-tab" onclick="showPanel('m-hrfiles','sb-mgr',event);APP.renderHRFiles('m-')"><span class="mico">🗂</span>Files</button>
       <button class="mob-tab hr-tab" onclick="showPanel('m-birthdays','sb-mgr',event);APP.renderBirthdays('m-')"><span class="mico">🎂</span>Birthdays</button>
@@ -1317,12 +1317,17 @@
       </div>
       <!-- Privileges (Admin) -->
       <div id="a-priv" class="panel">
-        <div class="pg-hdr"><h2>🔑 Privileges</h2><p>Assign who can see the HR suite, Cases, and Payroll</p></div>
-        <div class="tcard"><div class="tcard-hdr"><h4>Access Matrix</h4><div class="t-btns"><button class="btn-add" style="margin:0" onclick="APP.savePrivileges()">💾 Save Privileges</button></div></div>
-          <div class="scr"><table><thead><tr><th>Staff</th><th>HR Suite</th><th>Cases</th><th>Payroll</th></tr></thead><tbody id="a-priv-body"></tbody></table></div>
+        <div class="pg-hdr"><h2>🔑 Privileges</h2><p>Choose who can open each screen. Tick a box, add an end date if the access is temporary, then save.</p></div>
+        <div class="tcard"><div class="tcard-hdr"><h4>Who can see what</h4><div class="t-btns">
+            <input class="fi" id="priv-search" type="search" placeholder="Search name, ID or unit" aria-label="Search staff" oninput="APP._renderPrivRows()" style="width:220px;margin:0">
+            <label style="font-size:.8rem;color:var(--text2);display:flex;align-items:center;gap:.35rem;white-space:nowrap"><input type="checkbox" id="priv-only" onchange="APP._renderPrivRows()"> Only people with access</label>
+            <button class="btn-add" style="margin:0" onclick="APP.savePrivileges()">💾 Save</button></div></div>
+          <div class="scr"><table class="priv-table"><thead><tr id="a-priv-hdr"><th>Staff</th></tr></thead><tbody id="a-priv-body"></tbody></table></div>
         </div>
-        <div style="padding:.6rem 1rem;background:var(--surf2);border-radius:10px;font-size:.78rem;color:var(--text2);line-height:1.6;margin-top:1rem">
-          <strong>💡 Note:</strong> HR Suite &amp; Cases appear on manager dashboards; Payroll works for both manager and staff accounts. Changes take effect at the person's next login. If nothing is saved here, defaults apply (HR: Edna &amp; Agatha · Cases: Edna · Payroll: Ernest &amp; Emmanuel).
+        <div style="padding:.7rem 1rem;background:var(--surf2);border-radius:10px;font-size:.82rem;color:var(--text2);line-height:1.6;margin-top:1rem">
+          <strong>How it works:</strong> most screens appear only on manager accounts, so their boxes are greyed out for staff. Payroll works for everyone.
+          Changes reach people who are already signed in within 5 minutes. An end date removes the access automatically after that day.
+          Hover over a column title to see which screens it covers.
         </div>
       </div>
       <div id="a-settings" class="panel">

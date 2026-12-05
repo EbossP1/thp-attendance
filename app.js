@@ -263,7 +263,20 @@ function _hideEmptyNavGroups(){
     g.classList.toggle('empty',vis.length===0);
   });
 }
+/* Item 35: a screen someone no longer has access to cannot be opened */
+function _leaveGatedPanel(id){
+  const home=$('m-dash')&&document.getElementById('sb-mgr')?.offsetParent!==null?['m-dash','sb-mgr']:['p-clock','sb-staff'];
+  try{showPanel(home[0],home[1],null);}catch(e){}
+}
 function showPanel(id,sbId,e){
+  if(typeof APP!=='undefined'&&APP&&APP.user&&APP._panelPriv){
+    const k=APP._panelPriv(id);
+    if(k&&!APP.can(k)){
+      toast('You no longer have access to that screen.','err');
+      _leaveGatedPanel(id);
+      throw new Error('No access to '+id);   // stops the rest of the menu click
+    }
+  }
   _syncNavForWidth();
   if(window.innerWidth<=768)setTimeout(closeAllSB,80);
   $(sbId).nextElementSibling.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
@@ -1650,12 +1663,9 @@ class App{
   }
 
   _toggleMgrReports(uid){
-    const REPORT_MANAGERS=['THPG/05/2025','THPG/03/2008'];
-    const show=REPORT_MANAGERS.includes(uid);
-    const sidebar=$('nav-mgr-report'),mobile=$('mob-mgr-report');
-    if(sidebar)sidebar.style.display=show?'':'none';
-    if(mobile)mobile.style.display=show?'':'none';
+    /* Reports is now a privilege (review item 32): shown or hidden by _applyPrivileges */
   }
+
   _setLeaveTabLabel(uid){
     const isAgatha=uid===COUNTRY_LEADER_ID;
     const sideText=$('nav-mgr-leave-text'),mobText=$('mob-mgr-leave-text');
@@ -1694,9 +1704,22 @@ class App{
     if(!tr.length&&!leaveRows){body.innerHTML='<tr><td colspan="6"><div class="empty"><div class="empty-ico">📭</div>No attendance today</div></td></tr>';return;}
     body.innerHTML=tr.map(r=>`<tr><td><strong>${esc(r.name)}</strong></td><td>${esc(r.unit)}</td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'<span style="color:var(--teal-ink)">Active</span>'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td></tr>`).join('')+leaveRows;
   }
+  /* Review item 33: the people in this manager's reporting line (direct and indirect) */
+  _myTeamIds(){
+    const uid=this.user?.id;const team=new Set();if(!uid)return team;
+    let frontier=[uid];
+    for(let depth=0;depth<8&&frontier.length;depth++){
+      const next=[];
+      Object.entries(this.staff).forEach(([i,s])=>{if(s&&frontier.includes(s.supervisor)&&!team.has(i)&&i!==uid){team.add(i);next.push(i);}});
+      frontier=next;
+    }
+    return team;
+  }
+  _seesAllStaff(){return this.user?.role==='admin'||this.user?.id===COUNTRY_LEADER_ID||this.can('hr');}
   renderMgrRecs(){
     const mv=$('mgr-mth')?.value,srch=($('mgr-srch')?.value||'').toLowerCase();
     let recs=this.records.slice();
+    if(!this._seesAllStaff()){const team=this._myTeamIds();recs=recs.filter(r=>team.has(r.id));}
     if(mv){const[y,m]=mv.split('-').map(Number);recs=recs.filter(r=>{const d=new Date(r.in);return d.getFullYear()===y&&d.getMonth()===m-1;});}
     if(srch)recs=recs.filter(r=>r.name.toLowerCase().includes(srch));
     if(this._mgrFilter.status)recs=recs.filter(r=>r.status&&r.status.includes(this._mgrFilter.status));
@@ -2645,8 +2668,7 @@ class App{
   renderMgrReport(){
     const _rt=$('mgr-rep-type')?.value||'attendance';
     if(_rt!=='attendance'){this._renderOtherReport(_rt);return;}
-    const isHR=this.user.id===HR_MANAGER_ID;
-    const isFinance=this.user.id==='THPG/05/2025';
+    const isHR=this.can('hr');
     const hdr=$('m-report-hdr'),body=$('m-report-body');if(!hdr||!body)return;
     const sub=$('m-report-sub');
     if(sub)sub.textContent=isHR?'All staff attendance & leave records':'Staff attendance summary — Present / Absent / On Leave / Holiday';
@@ -2730,7 +2752,7 @@ class App{
     }
   }
   exportMgrReport(){
-    const isHR=this.user.id===HR_MANAGER_ID;
+    const isHR=this.can('hr');
     if(isHR){
       let recs=this._mgrRepFilter(this.records.slice()).reverse();
       let csv='ATTENDANCE RECORDS\nDate,Staff ID,Name,Unit,Clock In,Clock Out,Hours,Status\n';
@@ -2777,7 +2799,7 @@ class App{
   /* ── Report HTML builder (shared by Word, PDF, Print) ── */
   _buildReportHTML(forExport){
     const tbl=$('m-report-table');if(!tbl)return'';
-    const isHR=this.user.id===HR_MANAGER_ID;
+    const isHR=this.can('hr');
     const now=new Date();
     const dateStr=now.toLocaleDateString('en-GB',{day:'2-digit',month:'long',year:'numeric'});
     const timeStr=now.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
@@ -2889,6 +2911,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
   exportCSV(mode){
     let recs=this.records.slice();
     if(mode==='staff'||mode==='mgr-my')recs=recs.filter(r=>r.id===this.user.id);
+    if(mode==='manager'&&!this._seesAllStaff()){const team=this._myTeamIds();recs=recs.filter(r=>team.has(r.id));}
     let csv='Date,Staff ID,Name,Unit,Clock In,Clock Out,Hours,Status\n';
     recs.forEach(r=>{csv+=`"${r.date}","${r.id}","${r.name}","${r.unit}","${new Date(r.in).toLocaleString()}","${r.out?new Date(r.out).toLocaleString():'--'}","${r.hours||'--'}","${r.status}"\n`;});
     this._dl(csv,'THP_Attendance_'+Date.now()+'.csv','text/csv');
@@ -3229,80 +3252,139 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     } else $('hf-msg').innerHTML='<span style="color:var(--red)">Save failed: '+(API.lastError||'unknown')+'</span>';
   }
 
-  /* ── Privileges (admin-assigned access) ── */
-  _privDefaults(){return{hr:[COUNTRY_LEADER_ID,HR_MANAGER_ID],cases:[HR_MANAGER_ID,COUNTRY_LEADER_ID],payroll:['THPG/01/2026-3','THPG/03/2008','THPG/05/2025',COUNTRY_LEADER_ID]};}
+  /* ── Privileges (admin-assigned access) ──
+     Review items 31, 32, 35, 36, 46 and F6.
+     Stored in settings → key "privileges" as JSON. The original three lists
+     (hr, cases, payroll) keep their meaning, so older copies of the app and
+     TripDesk read them as before. New lists (recruit, assets, audit, reports)
+     start as copies of the people who had them before the split. "until" holds
+     optional end dates: {"hr|THPG/03/2008":"2027-01-31"}. */
+  _privDefaults(){return{hr:[COUNTRY_LEADER_ID,HR_MANAGER_ID],cases:[HR_MANAGER_ID,COUNTRY_LEADER_ID],payroll:['THPG/01/2026-3','THPG/03/2008','THPG/05/2025',COUNTRY_LEADER_ID],reports:['THPG/05/2025',HR_MANAGER_ID]};}
+  get PRIVS(){return[
+    {key:'hr',label:'HR files',hint:'Staff Files, Contracts, Birthdays, Announcements, File Manager, Performance, Training, Org Chart, On/Offboarding, Ask HR',managerOnly:true,
+      panels:['m-hrfiles','m-contracts','m-birthdays','m-announce','m-filemgr','m-performance','m-training','m-orgchart','m-assistant','m-onboard']},
+    {key:'recruit',label:'Recruitment',hint:'Vacancies and applicants',managerOnly:true,panels:['m-recruit']},
+    {key:'assets',label:'Assets',hint:'Laptops, phones and other equipment',managerOnly:true,panels:['m-assets']},
+    {key:'cases',label:'Cases',hint:'Lifecycle and disciplinary cases',managerOnly:true,panels:['m-cases']},
+    {key:'audit',label:'Audit trail',hint:'Who did what in the system',managerOnly:true,panels:['m-audit']},
+    {key:'reports',label:'Reports',hint:'Attendance and leave reports for all staff',managerOnly:true,panels:['m-report']},
+    {key:'payroll',label:'Payroll',hint:'Payroll runs and grants',managerOnly:false,panels:['m-payroll','m-grants','st-payroll']}
+  ];}
   async _fetchPriv(){
     let p={};
     try{const r=await API._get('settings','key=eq.privileges');if(r&&r.length&&r[0].value)p=JSON.parse(r[0].value);}catch(e){}
     const d=this._privDefaults();
-    return{hr:p.hr||d.hr,cases:p.cases||d.cases,payroll:p.payroll||d.payroll};
+    const hr=Array.isArray(p.hr)?p.hr:d.hr;
+    return{hr,cases:p.cases||d.cases,payroll:p.payroll||d.payroll,
+      recruit:p.recruit||hr.slice(),assets:p.assets||hr.slice(),audit:p.audit||hr.slice(),
+      reports:p.reports||d.reports,until:p.until||{}};
   }
+  /* Is privilege `key` in force for staff `id` today? (an end date passed = no) */
+  _privHas(p,key,id){
+    if(!p||!id||!(p[key]||[]).includes(id))return false;
+    const u=(p.until||{})[key+'|'+id];
+    return !u||u>=new Date().toISOString().slice(0,10);
+  }
+  /* can('hr') — use this everywhere instead of checking fixed staff IDs */
+  can(key){
+    if(!this.user)return false;
+    if(this.user.role==='admin')return true;
+    return this._privHas(this._priv,key,this.user.id);
+  }
+  _panelPriv(panelId){const x=this.PRIVS.find(v=>v.panels.includes(panelId));return x?x.key:null;}
   async _applyPrivileges(id){
-    const p=await this._fetchPriv();this._priv=p;
-    const scope=this.user?.role==='admin'?'#sb-admin'
-      :(this.user?.role==='manager'||this.user?.role==='country_leader')?'#sb-mgr':'#sb-staff';
-
-    // Re-assert the hidden state first. Anything not explicitly granted
-    // below stays hidden, whatever earlier code may have done.
-    const GATED={'hr-tab':'hr','contract-tab':'hr','cases-tab':'cases','payroll-tab':'payroll'};
-    const GATED_IDS={
-      'hr-tab':['nav-mgr-hrfiles'],'contract-tab':['nav-mgr-contract'],
-      'cases-tab':['nav-mgr-cases'],'payroll-tab':['nav-mgr-payroll','nav-st-payroll']
-    };
-    // Re-hide by walking every nav item / mobile tab whose panel is gated
-    const GATED_PANELS={
-      payroll:['m-payroll','m-grants','st-payroll'],
-      cases:['m-cases'],
-      hr:['m-hrfiles','m-birthdays','m-announce','m-filemgr','m-performance','m-recruit',
-          'm-training','m-orgchart','m-assistant','m-audit','m-onboard','m-assets'],
-      contract:['m-contracts']
-    };
-    const clsFor=k=>k==='payroll'?'payroll-tab':k==='cases'?'cases-tab':k==='contract'?'contract-tab':'hr-tab';
-    Object.entries(GATED_PANELS).forEach(([k,panels])=>{
-      const cls=clsFor(k);
-      panels.forEach(pid=>{
+    const p=await this._fetchPriv();this._priv=p;this._privAt=Date.now();
+    // Every menu entry (sidebar and phone tab bar) that opens a gated screen
+    this.PRIVS.forEach(v=>{
+      const on=this._privHas(p,v.key,id)||this.user?.role==='admin';
+      v.panels.forEach(pid=>{
         document.querySelectorAll("[onclick*=\"'"+pid+"'\"]").forEach(el=>{
-          if(el.classList.contains('nav-item')||el.classList.contains('mob-tab'))el.classList.add(cls);
+          if(!(el.classList.contains('nav-item')||el.classList.contains('mob-tab')))return;
+          el.classList.remove('hr-tab','contract-tab','cases-tab','payroll-tab');
+          if(!on)el.classList.add('hr-tab');
         });
       });
     });
-
-    const show=(cls)=>{
-      document.querySelectorAll(scope+' .'+cls).forEach(e=>e.classList.remove(cls));
-      document.querySelectorAll('.mob-tab.'+cls).forEach(e=>e.classList.remove(cls));
-    };
-    if(p.hr.includes(id)){
-      show('contract-tab');show('hr-tab');
+    // A gated screen that is open but no longer allowed goes back to the dashboard
+    const open=document.querySelector('.panel.active');
+    if(open){const k=this._panelPriv(open.id);if(k&&!this.can(k))_leaveGatedPanel(open.id);}
+    if(this._privHas(p,'hr',id)){
       document.body.classList.add('hr-mode');
       this.renderHRDash('m-');
     } else {
       document.body.classList.remove('hr-mode');
     }
-    if(p.cases.includes(id))show('cases-tab');
-    if(p.payroll.includes(id))show('payroll-tab');
-
     _restoreNavGroups();_hideEmptyNavGroups();
     setTimeout(()=>{_restoreNavGroups();_hideEmptyNavGroups();},200);
     this.refreshActionBadges();
     if(document.getElementById('m-torate-body')&&this.user?.role!=='staff')this.renderToRate();
     setTimeout(()=>this.showFirstLoginHint(),900);
+    // Item 35: changes made by the admin reach open sessions within 5 minutes
+    if(!this._privTimer)this._privTimer=setInterval(()=>{if(this.user&&this.user.role!=='admin')this._applyPrivileges(this.user.id);},5*60000);
   }
   async renderPrivileges(){
     const body=$('a-priv-body');if(!body)return;
-    body.innerHTML='<tr><td colspan="4" style="color:var(--text3)">Loading…</td></tr>';
-    const p=await this._fetchPriv();
-    const list=Object.entries(this.staff).filter(([i,s])=>s.role!=='admin').sort((a,b)=>a[1].name.localeCompare(b[1].name));
-    body.innerHTML=list.map(([i,s])=>`<tr><td><strong>${esc(s.name)}</strong><br><span style="font-size:.72rem;color:var(--text3)">${i} · ${s.role}</span></td>
-      <td style="text-align:center"><input type="checkbox" class="pv-hr" value="${i}" ${p.hr.includes(i)?'checked':''}></td>
-      <td style="text-align:center"><input type="checkbox" class="pv-cases" value="${i}" ${p.cases.includes(i)?'checked':''}></td>
-      <td style="text-align:center"><input type="checkbox" class="pv-pay" value="${i}" ${p.payroll.includes(i)?'checked':''}></td></tr>`).join('');
+    body.innerHTML='<tr><td colspan="9" style="color:var(--text3)">Loading…</td></tr>';
+    const p=await this._fetchPriv();this._privEdit=p;
+    const hdr=$('a-priv-hdr');
+    if(hdr)hdr.innerHTML='<th>Staff</th>'+this.PRIVS.map(v=>`<th style="text-align:center" title="${esc(v.hint)}">${esc(v.label)}</th>`).join('')+'<th>Has access to</th>';
+    this._renderPrivRows();
+  }
+  _renderPrivRows(){
+    const body=$('a-priv-body');if(!body)return;
+    const p=this._privEdit||{};const q=($('priv-search')?.value||'').trim().toLowerCase();
+    const onlyWith=$('priv-only')?.checked;
+    const today=new Date().toISOString().slice(0,10);
+    let list=Object.entries(this.staff).filter(([i,s])=>s.role!=='admin'&&s.active!==false);
+    if(q)list=list.filter(([i,s])=>(s.name+' '+i+' '+(s.unit||'')).toLowerCase().includes(q));
+    if(onlyWith)list=list.filter(([i])=>this.PRIVS.some(v=>(p[v.key]||[]).includes(i)));
+    list.sort((a,b)=>(a[1].unit||'').localeCompare(b[1].unit||'')||a[1].name.localeCompare(b[1].name));
+    if(!list.length){body.innerHTML='<tr><td colspan="9"><div class="empty">No one matches</div></td></tr>';return;}
+    let unit=null;
+    body.innerHTML=list.map(([i,s])=>{
+      const isMgr=isManagerRole(s.role);
+      let head='';
+      if((s.unit||'Unassigned')!==unit){unit=s.unit||'Unassigned';head=`<tr class="priv-unit"><td colspan="9">${esc(unit)}</td></tr>`;}
+      const cells=this.PRIVS.map(v=>{
+        const has=(p[v.key]||[]).includes(i);
+        const until=(p.until||{})[v.key+'|'+i]||'';
+        const expired=has&&until&&until<today;
+        const blocked=v.managerOnly&&!isMgr;
+        return `<td style="text-align:center">
+          <label class="priv-cell${blocked?' priv-blocked':''}" title="${blocked?'Only managers see this screen. Change their role to Manager first.':esc(v.hint)}">
+            <input type="checkbox" class="pv" data-k="${v.key}" value="${esc(i)}" ${has?'checked':''} ${blocked&&!has?'disabled':''} onchange="APP._privToggle(this)" aria-label="${esc(v.label)} for ${esc(s.name)}">
+          </label>
+          <input type="date" class="pv-until" data-k="${v.key}" data-id="${esc(i)}" value="${esc(until)}" ${has?'':'hidden'} title="Access ends after this date (leave empty for no end)" aria-label="End date" onchange="APP._privUntil(this)">
+          ${expired?'<div class="priv-exp">ended</div>':''}${blocked&&has?'<div class="priv-exp">not shown: staff role</div>':''}
+        </td>`;}).join('');
+      const words=this.PRIVS.filter(v=>this._privHas(p,v.key,i)&&!(v.managerOnly&&!isMgr)).map(v=>v.label);
+      return head+`<tr><td><strong>${esc(s.name)}</strong><br><span style="font-size:.75rem;color:var(--text3)">${esc(i)} · ${esc(roleLabel(s.role))}</span></td>${cells}
+        <td style="font-size:.78rem;color:var(--text2);min-width:140px">${words.length?esc(words.join(', ')):'Their own records only'}</td></tr>`;
+    }).join('');
+  }
+  _privToggle(el){
+    const p=this._privEdit;const k=el.dataset.k,id=el.value;
+    p[k]=(p[k]||[]).filter(x=>x!==id);if(el.checked)p[k].push(id);
+    else if(p.until)delete p.until[k+'|'+id];
+    this._privDirty=true;this._renderPrivRows();
+  }
+  _privUntil(el){
+    const p=this._privEdit;p.until=p.until||{};
+    const key=el.dataset.k+'|'+el.dataset.id;
+    if(el.value)p.until[key]=el.value;else delete p.until[key];
+    this._privDirty=true;
   }
   async savePrivileges(){
-    const grab=c=>[...document.querySelectorAll('.'+c+':checked')].map(e=>e.value);
-    const p={hr:grab('pv-hr'),cases:grab('pv-cases'),payroll:grab('pv-pay')};
-    const r=await API._upsert('settings',[{key:'privileges',value:JSON.stringify(p)}]);
-    if(r){this.audit('Privileges changed','Security','',JSON.stringify(p));toast('Privileges saved ✓ — takes effect at each person\'s next login');}
-    else toast('Save failed — '+(API.lastError||'reason unknown'),'err');
+    const p=this._privEdit;if(!p)return;
+    const out={};this.PRIVS.forEach(v=>{out[v.key]=[...new Set(p[v.key]||[])];});
+    out.until={};Object.entries(p.until||{}).forEach(([k,v])=>{const [key,id]=k.split('|');if(v&&(out[key]||[]).includes(id))out.until[k]=v;});
+    const r=await API._upsert('settings',[{key:'privileges',value:JSON.stringify(out)}]);
+    if(r){
+      this.audit('Privileges changed','Security','',JSON.stringify(out));
+      this._privDirty=false;
+      toast('Privileges saved ✓ — open sessions pick this up within 5 minutes');
+    }
+    else toast('Save failed — '+esc(API.lastError||'reason unknown'),'err');
   }
 
   /* ── Generic branded table print ── */
@@ -3531,7 +3613,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const rows=await API._get('org_documents','order=created_at.desc&limit=300')||[];
     this._orgDocs=rows;
     if(!rows.length){body.innerHTML='<tr><td colspan="6"><div class="empty"><div class="empty-ico">📁</div>No documents in the library yet — upload above</div></td></tr>';return;}
-    const isHR=this.user.id===HR_MANAGER_ID||this.user.role==='admin';
+    const isHR=this.can('hr');
     body.innerHTML=rows.map(d=>{
       const acc=d.access_level||'download';
       const visCell=isHR
@@ -3551,7 +3633,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     }).join('');
   }
   async setOrgDocField(id,field,val){
-    if(this.user.id!==HR_MANAGER_ID&&this.user.role!=='admin')return toast('Only HR can change access','err');
+    if(!this.can('hr'))return toast('Only HR can change access','err');
     const r=await API._update('org_documents','id=eq.'+encodeURIComponent(id),{[field]:val});
     if(r!==null)toast('Access updated ✓');else toast('Update failed: '+(API.lastError||''),'err');
   }
@@ -3582,7 +3664,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
           if(vis==='staff')return true;
           if(vis==='managers')return st.role==='manager'||st.role==='country_leader';
           if(vis==='cl')return i===COUNTRY_LEADER_ID;
-          if(vis==='hr')return i===HR_MANAGER_ID||i===COUNTRY_LEADER_ID;
+          if(vis==='hr')return this._privHas(this._priv,'hr',i)||i===COUNTRY_LEADER_ID;
           return false;
         }).map(([i,st])=>({name:st.name,email:st.email,phone:st.phone||''}));
         if(recips.length){
@@ -3616,7 +3698,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const allowed=['staff'];
     if(role==='manager'||role==='country_leader')allowed.push('managers');
     if(uid===COUNTRY_LEADER_ID)allowed.push('cl');
-    if(uid===HR_MANAGER_ID||role==='admin')allowed.push('managers','cl','hr');
+    if(this.can('hr'))allowed.push('managers','cl','hr');
     return [...new Set(allowed)];
   }
   _docRow(d){
@@ -4438,7 +4520,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       const m=mgrOf(i);
       return parent===''?(!m||!this.staff[m]||m===i):m===parent;
     }).sort((a,b)=>orderOf(a[0])-orderOf(b[0])||a[1].name.localeCompare(b[1].name));
-    const isHR=this.user.id===HR_MANAGER_ID||this.user.role==='admin';
+    const isHR=this.can('hr');
     const seen=new Set();
     const node=([id,st],lvl)=>{
       if(seen.has(id))return'';           // guard against circular reporting
@@ -5549,8 +5631,8 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     finally{this._csBusy=false;}
   }
   async deleteCase(id){
-    if(this.user.id!==HR_MANAGER_ID&&this.user.role!=='admin')
-      return toast('Only HR or the Administrator can delete a case file','err');
+    if(!this.can('cases'))
+      return toast('Only people with the Cases privilege can delete a case file','err');
     const c=(this._caseRows||[]).find(x=>x.id===id);if(!c)return;
     const who=(c.case_ref||id)+' — '+this._sName(c.staff_id);
     if(!confirm('Delete this case file?\n\n'+who+'\n\nDisciplinary records are normally retained. Consider closing the case instead.'))return;
