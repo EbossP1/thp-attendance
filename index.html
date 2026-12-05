@@ -192,8 +192,9 @@
       <!-- Logs -->
       <div id="p-logs" class="panel">
         <div class="pg-hdr"><h2>My Attendance Logs</h2><p>Your complete attendance history</p></div>
+        <div id="st-corr-mine" class="corr-mine"></div>
         <div class="tcard">
-          <div class="tcard-hdr"><h4>Records</h4><div class="t-btns"><input class="fi" type="month" id="st-mth" oninput="APP.renderStaffLogs()" style="width:130px"><button class="bsm bsm-navy" onclick="APP.exportCSV('staff')">📊 Export</button></div></div>
+          <div class="tcard-hdr"><h4>Records</h4><div class="t-btns"><button class="bsm bsm-teal" onclick="APP.openCorrection()">✏️ Ask for a correction</button><input class="fi" type="month" id="st-mth" oninput="APP.renderStaffLogs()" style="width:130px"><button class="bsm bsm-navy" onclick="APP.exportCSV('staff')">📊 Export</button></div></div>
           <div class="filter-bar">
             <div class="filter-label">Status:</div>
             <div class="filter-chips">
@@ -584,6 +585,10 @@
       </div>
       <div id="m-recs" class="panel">
         <div class="pg-hdr"><h2>Team Records</h2><p>Attendance for the people who report to you</p></div>
+        <div class="tcard" id="m-corr-card" style="display:none;margin-bottom:1rem">
+          <div class="tcard-hdr"><h4>✏️ Correction requests waiting for you</h4></div>
+          <div class="scr"><table><thead><tr><th>Staff</th><th>Day</th><th>What</th><th>Asked for</th><th>Reason</th><th>Action</th></tr></thead><tbody id="m-corr-body"></tbody></table></div>
+        </div>
         <div class="tcard">
           <div class="tcard-hdr"><h4>Records</h4><div class="t-btns"><input class="fi" type="month" id="mgr-mth" oninput="APP.renderMgrRecs()" style="width:130px"><button class="bsm bsm-navy" onclick="APP.exportCSV('manager')">📊 Export</button></div></div>
           <div class="filter-bar">
@@ -605,8 +610,9 @@
       <!-- My Logs (personal attendance for managers) -->
       <div id="m-mylogs" class="panel">
         <div class="pg-hdr"><h2>My Attendance Logs</h2><p>Your personal attendance history</p></div>
+        <div id="m-corr-mine" class="corr-mine"></div>
         <div class="tcard">
-          <div class="tcard-hdr"><h4>Records</h4><div class="t-btns"><input class="fi" type="month" id="mgr-my-mth" oninput="APP.renderMgrMyLogs()" style="width:130px"><button class="bsm bsm-navy" onclick="APP.exportCSV('mgr-my')">📊 Export</button></div></div>
+          <div class="tcard-hdr"><h4>Records</h4><div class="t-btns"><button class="bsm bsm-teal" onclick="APP.openCorrection()">✏️ Ask for a correction</button><input class="fi" type="month" id="mgr-my-mth" oninput="APP.renderMgrMyLogs()" style="width:130px"><button class="bsm bsm-navy" onclick="APP.exportCSV('mgr-my')">📊 Export</button></div></div>
           <div class="results-bar"><span>Showing <strong id="mgr-my-count">0</strong> records</span></div>
           <div class="scr"><table><thead><tr><th>Date</th><th>Unit</th><th>In</th><th>Out</th><th>Hours</th><th>Status</th></tr></thead><tbody id="mgr-my-logs-body"></tbody></table></div>
         </div>
@@ -1447,6 +1453,24 @@
     <p style="font-size:.8rem;color:var(--text2)">At least 8 characters, with letters and numbers.</p>
     <div id="fpw-msg" role="alert" style="color:var(--red);font-size:.85rem;min-height:1.2em;margin:.4rem 0"></div>
     <div class="modal-foot"><button class="btn-add" style="margin:0" onclick="APP.saveForcePw()">Save password</button></div>
+  </div>
+</div>
+
+<!-- F2: ask for a clock-in correction -->
+<div class="overlay" id="corr-modal" role="dialog" aria-modal="true" aria-labelledby="corr-title">
+  <div class="modal"><h3 id="corr-title">Ask for a correction</h3>
+    <p style="font-size:.85rem;color:var(--text2);margin-bottom:.8rem">Forgot to clock out, had no signal, or the time is wrong? Your supervisor will check and approve the change.</p>
+    <div class="field"><label for="corr-date">Day</label><input type="date" id="corr-date" onchange="APP._corrDayChanged()"></div>
+    <div class="field"><label for="corr-kind">What happened</label><select id="corr-kind" onchange="APP._corrDayChanged()">
+      <option>Missed clock-out</option><option>Missed clock-in</option><option>Wrong time</option></select></div>
+    <div id="corr-existing" style="font-size:.82rem;color:var(--text2);margin:-.3rem 0 .6rem"></div>
+    <div class="form-row" style="gap:.5rem">
+      <div class="field"><label for="corr-in">Arrived at</label><input type="time" id="corr-in"></div>
+      <div class="field"><label for="corr-out">Left at</label><input type="time" id="corr-out"></div>
+    </div>
+    <div class="field"><label for="corr-reason">Reason</label><textarea id="corr-reason" rows="2" placeholder="e.g. Phone battery died at the field site"></textarea></div>
+    <div id="corr-msg" role="alert" style="color:var(--red);font-size:.84rem;min-height:1.1em"></div>
+    <div class="modal-foot"><button class="btn-cancel" onclick="closeModal('corr-modal')">Cancel</button><button class="btn-add" style="margin:0" onclick="APP.submitCorrection()">Send to supervisor</button></div>
   </div>
 </div>
 

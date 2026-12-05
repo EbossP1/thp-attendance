@@ -938,3 +938,4 @@ html.big-text[data-theme="dark"]{--text2:#cbd5e1;--text3:#a7b3c6;--border:rgba(2
 .lcal-key{display:flex;gap:.5rem;align-items:center;font-size:.78rem;color:var(--text2);padding:.6rem 1rem}
 .lcal-key .k{display:inline-block;width:14px;height:14px;border-radius:3px;border:1px solid var(--border);margin-left:.6rem}
 .lcal-key .k.on{background:#3DBFB8}.lcal-key .k.pend{background:rgba(245,166,35,.85)}.lcal-key .k.we{background:var(--surf2)}
+.corr-mine:empty{display:none}

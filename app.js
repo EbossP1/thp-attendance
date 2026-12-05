@@ -1548,6 +1548,7 @@ class App{
   /* ── Staff logs ── */
   _wmBadge(r){return r.work_mode&&r.work_mode!=='Office'?`<span style="font-size:.72rem;display:inline-block;padding:1px 5px;border-radius:4px;background:rgba(61,191,184,.15);color:var(--teal-ink);margin-left:3px">${esc(r.work_mode)}</span>`:'';}
   renderStaffLogs(){
+    this.renderMyCorrections('st-');
     const mv=$('st-mth')?.value;
     let recs=this.records.filter(r=>r.id===this.user.id);
     if(mv){const[y,m]=mv.split('-').map(Number);recs=recs.filter(r=>{const d=new Date(r.in);return d.getFullYear()===y&&d.getMonth()===m-1;});}
@@ -1568,6 +1569,7 @@ class App{
 
   /* ── Manager My Logs (personal attendance) ── */
   renderMgrMyLogs(){
+    this.renderMyCorrections('m-');
     const mv=$('mgr-my-mth')?.value;
     let recs=this.records.filter(r=>r.id===this.user.id);
     if(mv){const[y,m]=mv.split('-').map(Number);recs=recs.filter(r=>{const d=new Date(r.date||r.in);return d.getFullYear()===y&&d.getMonth()===m-1;});}
@@ -1761,6 +1763,7 @@ class App{
     const mv=$('mgr-mth')?.value,srch=($('mgr-srch')?.value||'').toLowerCase();
     let recs=this.records.slice();
     if(!this._seesAllStaff()){const team=this._myTeamIds();recs=recs.filter(r=>team.has(r.id));}
+    this.renderTeamCorrections();
     if(mv){const[y,m]=mv.split('-').map(Number);recs=recs.filter(r=>{const d=new Date(r.in);return d.getFullYear()===y&&d.getMonth()===m-1;});}
     if(srch)recs=recs.filter(r=>r.name.toLowerCase().includes(srch));
     if(this._mgrFilter.status)recs=recs.filter(r=>r.status&&r.status.includes(this._mgrFilter.status));
@@ -1774,6 +1777,101 @@ class App{
       const toConfirm=/to confirm/.test(r.work_mode||'')&&(this.staff[r.id]?.supervisor===uid||this._seesAllStaff());
       return `<tr><td>${fmtD(r.date||r.in)}</td><td><strong>${esc(r.name)}</strong>${this._wmBadge(r)}${toConfirm?` <button class="bsm bsm-teal" onclick="APP.confirmFieldDay('${esc(r.id)}','${esc(r.in)}')">✓ Confirm</button>`:''}</td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'<span style="color:var(--teal-ink)">Active</span>'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td></tr>`;}).join('');
   }
+  /* ═══ F2: clock-in correction requests ═══
+     Needs the attendance_corrections table from sql/2026-12-review.sql. */
+  _corrSupervisor(uid){
+    const st=this.staff[uid]||{};
+    if(uid===COUNTRY_LEADER_ID)return COUNTRY_LEADER_ID;
+    return st.supervisor&&this.staff[st.supervisor]?st.supervisor:COUNTRY_LEADER_ID;
+  }
+  _recOnDay(uid,day){return this.records.find(r=>r.id===uid&&String(r.in||'').slice(0,10)===day);}
+  openCorrection(){
+    const d=new Date();d.setDate(d.getDate()-(d.getDay()===1?3:1));
+    $('corr-date').value=d.toISOString().slice(0,10);$('corr-date').max=new Date().toISOString().slice(0,10);
+    $('corr-kind').value='Missed clock-out';$('corr-reason').value='';$('corr-msg').textContent='';
+    this._corrDayChanged();$('corr-modal').classList.add('open');
+  }
+  _corrDayChanged(){
+    const day=$('corr-date').value,rec=this._recOnDay(this.user.id,day);
+    const hm=iso=>{const d=new Date(iso);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');};
+    $('corr-existing').textContent=rec?('On record: in '+fmtT(rec.in)+(rec.out?', out '+fmtT(rec.out):', no clock-out')):'Nothing on record for this day.';
+    $('corr-in').value=rec?hm(rec.in):'08:00';
+    $('corr-out').value=rec&&rec.out?hm(rec.out):'17:00';
+    if(!rec&&$('corr-kind').value==='Missed clock-out')$('corr-kind').value='Missed clock-in';
+  }
+  async submitCorrection(){
+    const msg=$('corr-msg');const day=$('corr-date').value,kind=$('corr-kind').value;
+    const tin=$('corr-in').value,tout=$('corr-out').value,reason=$('corr-reason').value.trim();
+    if(!day)return msg.textContent='Choose the day.';
+    if(day>new Date().toISOString().slice(0,10))return msg.textContent='The day cannot be in the future.';
+    if(!tin||!tout)return msg.textContent='Fill in both times.';
+    if(tout<=tin)return msg.textContent='"Left at" must be after "Arrived at".';
+    if(reason.length<5)return msg.textContent='Please give a short reason.';
+    const rec=this._recOnDay(this.user.id,day);
+    const u=this.user;
+    const row={id:this._uid('CR'),staff_id:u.id,name:u.name,unit:(u.unit||'').trim(),work_date:day,kind,
+      record_in:rec?rec.in:null,requested_in:new Date(day+'T'+tin).toISOString(),requested_out:new Date(day+'T'+tout).toISOString(),
+      reason,supervisor_id:this._corrSupervisor(u.id),status:'Pending'};
+    msg.textContent='Sending…';
+    const r=await API._insert('attendance_corrections',row);
+    if(!r){msg.textContent=/missing|does not exist/i.test(API.lastError||'')?'Corrections are not switched on yet. Ask the administrator to install the December update.':'Could not send: '+(API.lastError||'try again');return;}
+    closeModal('corr-modal');
+    this.audit('Correction requested','Attendance',u.name,kind+' · '+day+' · '+tin+'–'+tout+' · '+reason);
+    toast('Sent to '+esc(this.staff[row.supervisor_id]?.name||'your supervisor')+' ✓');
+    this.renderMyCorrections(isManagerRole(u.role)?'m-':'st-');
+  }
+  async _loadCorrections(force){
+    if(!force&&this._corrRows&&Date.now()-this._corrAt<60000)return this._corrRows;
+    const rows=await API._get('attendance_corrections','order=created_at.desc&limit=300');
+    this._corrRows=rows||[];this._corrAt=Date.now();this._corrOff=rows===null;
+    return this._corrRows;
+  }
+  async renderMyCorrections(pfx){
+    const box=$(pfx==='m-'?'m-corr-mine':'st-corr-mine');if(!box||!this.user)return;
+    const rows=(await this._loadCorrections()).filter(r=>r.staff_id===this.user.id).slice(0,5);
+    if(!rows.length){box.innerHTML='';return;}
+    const cls={Pending:'b-active',Approved:'b-ok',Rejected:'b-err'};
+    box.innerHTML='<div class="tcard" style="margin-bottom:1rem"><div class="tcard-hdr"><h4>My correction requests</h4></div><div class="scr"><table><thead><tr><th>Day</th><th>What</th><th>Asked for</th><th>Status</th></tr></thead><tbody>'
+      +rows.map(r=>`<tr><td>${fmtISO(r.work_date)}</td><td>${esc(r.kind)}</td><td>${fmtT(r.requested_in)} – ${fmtT(r.requested_out)}</td><td><span class="badge ${cls[r.status]||''}">${esc(r.status)}</span>${r.decision_note?`<div style="font-size:.75rem;color:var(--text2)">${esc(r.decision_note)}</div>`:''}</td></tr>`).join('')
+      +'</tbody></table></div></div>';
+  }
+  async renderTeamCorrections(){
+    const card=$('m-corr-card'),body=$('m-corr-body');if(!card||!body||!this.user)return;
+    const uid=this.user.id;
+    const rows=(await this._loadCorrections(true)).filter(r=>r.status==='Pending'&&r.staff_id!==uid&&(r.supervisor_id===uid||(uid===COUNTRY_LEADER_ID&&!this.staff[r.supervisor_id])));
+    card.style.display=rows.length?'':'none';
+    body.innerHTML=rows.map(r=>`<tr><td><strong>${esc(r.name)}</strong><div style="font-size:.75rem;color:var(--text3)">${esc(r.unit||'')}</div></td>
+      <td>${fmtISO(r.work_date)}</td><td>${esc(r.kind)}${r.record_in?`<div style="font-size:.75rem;color:var(--text3)">was in ${fmtT(r.record_in)}</div>`:''}</td>
+      <td>${fmtT(r.requested_in)} – ${fmtT(r.requested_out)}</td><td style="font-size:.8rem;color:var(--text2)">${esc(r.reason||'')}</td>
+      <td style="white-space:nowrap"><button class="bsm bsm-teal" onclick="APP.decideCorrection('${esc(r.id)}','Approved')">✓ Approve</button> <button class="bsm" onclick="APP.decideCorrection('${esc(r.id)}','Rejected')">✕ Reject</button></td></tr>`).join('');
+  }
+  async decideCorrection(id,status){
+    const c=(this._corrRows||[]).find(r=>r.id===id);if(!c)return;
+    if(c.staff_id===this.user.id)return toast('You cannot approve your own request.','err');
+    let note='';
+    if(status==='Rejected'){note=await askText('Reject correction','Tell '+c.name.split(' ')[0]+' why (they will see this).',{okLabel:'Reject',required:true});if(note===null)return;}
+    else if(!(await askConfirm('Approve correction?',c.name+': '+c.kind+' on '+fmtISO(c.work_date)+'\nRecord will read '+fmtT(c.requested_in)+' – '+fmtT(c.requested_out)+'.','Approve')))return;
+    if(status==='Approved'){
+      const hrs=fx((new Date(c.requested_out)-new Date(c.requested_in))/3600000);
+      const existing=await API._get('attendance','staff_id=eq.'+encodeURIComponent(c.staff_id)+'&date=eq.'+encodeURIComponent(fmtD(c.requested_in))+'&limit=1');
+      let ok;
+      if(existing&&existing.length){
+        ok=await API._update('attendance','id=eq.'+existing[0].id,{clock_in:c.requested_in,clock_out:c.requested_out,hours:hrs,status:'Completed (corrected)'});
+      } else {
+        ok=await API._insert('attendance',{date:fmtD(c.requested_in),staff_id:c.staff_id,name:c.name,unit:c.unit||'',clock_in:c.requested_in,clock_out:c.requested_out,hours:hrs,status:'Completed (corrected)',work_mode:'Office'});
+      }
+      if(ok===null)return toast('Could not change the record: '+esc(API.lastError||''),'err');
+      const rec=this.records.find(r=>r.id===c.staff_id&&String(r.in||'').slice(0,10)===c.work_date);
+      if(rec){rec.in=c.requested_in;rec.out=c.requested_out;rec.hours=hrs;rec.status='Completed (corrected)';}
+      else this.records.push({date:fmtD(c.requested_in),id:c.staff_id,name:c.name,unit:c.unit||'',in:c.requested_in,out:c.requested_out,hours:hrs,status:'Completed (corrected)',work_mode:'Office'});
+      this._cacheR();
+    }
+    const u=await API._update('attendance_corrections','id=eq.'+encodeURIComponent(id),{status,decided_by:this.user.name,decided_at:new Date().toISOString(),decision_note:note||''});
+    if(u===null)return toast('Saved the record, but could not update the request: '+esc(API.lastError||''),'err');
+    this.audit('Correction '+status.toLowerCase(),'Attendance',c.name,c.kind+' · '+c.work_date+(note?' · '+note:''));
+    toast(status+' ✓');this._corrAt=0;this.renderMgrRecs();
+  }
+
   /* F4: supervisor confirms (or queries) weekend / holiday field work */
   async confirmFieldDay(staffId,inISO){
     const r=this.records.find(x=>x.id===staffId&&x.in===inISO);if(!r)return;
