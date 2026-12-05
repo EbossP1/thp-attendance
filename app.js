@@ -135,6 +135,20 @@ async function trustedNow(){
 }
 const CLOCK_TOLERANCE_MS=5*60000;
 
+/* Item 41: play the sign-in video only where it won't cost staff data */
+(function lazyLoginVideo(){
+  const go=()=>{
+    const v=document.querySelector('.lc-video[data-src]');if(!v)return;
+    const c=navigator.connection||{};
+    const slow=c.saveData||/(^|-)2g|3g/.test(c.effectiveType||'');
+    const small=window.matchMedia('(max-width: 900px)').matches;
+    const still=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if(slow||small||still)return;
+    v.src=v.dataset.src;v.removeAttribute('data-src');v.play().catch(()=>{});
+  };
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',go);else go();
+})();
+
 const today=()=>fmtD(new Date().toISOString());
 const todayISO=()=>new Date().toISOString().slice(0,10);
 const sameDay=(dateStr)=>{if(!dateStr)return false;const d=new Date(dateStr);return!isNaN(d)&&d.toISOString().slice(0,10)===todayISO();};
@@ -1349,7 +1363,7 @@ class App{
 
   /* ── Logout — invalidate server session ── */
   async logout(){
-    if(!confirm('Sign out?'))return;
+    if(!(await askConfirm('Sign out?','You can sign in again at any time.','Sign out')))return;
     const session=getSession();
     if(session) await API.logout(session.id, session.token);
     clearSession();clearCachedData();
@@ -2216,7 +2230,7 @@ class App{
   }
 
   async deleteRecord(staffId,inTime){
-    if(!confirm('Delete this record?'))return;
+    if(!(await askConfirm('Please confirm','Delete this record?')))return;
     /* SERVER FIRST — find by staff_id + clock_in, then delete by Supabase id */
     try{
       const rows=await API._get('attendance','staff_id=eq.'+encodeURIComponent(staffId)+'&clock_in=eq.'+encodeURIComponent(inTime)+'&limit=1');
@@ -2299,7 +2313,7 @@ class App{
     sel.innerHTML='<option value="">-- None --</option>'+managers.map(([id,s])=>`<option value="${id}">${esc(s.name)}</option>`).join('');
   }
   async delStaff(id){
-    if(!confirm('Remove '+this.staff[id]?.name+'?'))return;
+    if(!(await askConfirm('Please confirm','Remove '+this.staff[id]?.name+'?')))return;
     await API.deleteStaff(id);
     delete this.staff[id];this._cacheS();this._renderStaffGrid();toast('Staff removed.');
   }
@@ -2783,8 +2797,8 @@ class App{
   _staffQR(){const box=$('st-qr-box');if(!box)return;box.innerHTML='';const url=window.location.href.split('?')[0]+'?staff='+this.user.id;$('st-qr-url').textContent=url;try{new QRCode(box,{text:url,width:148,height:148,colorDark:'#000',colorLight:'#fff',correctLevel:QRCode.CorrectLevel.H});}catch(e){}}
 
   async resetAllData(){
-    if(!confirm('⚠️ Delete ALL records, leave, and reset staff?'))return;
-    if(!confirm('FINAL: This cannot be undone. Proceed?'))return;
+    if(!(await askConfirm('Please confirm','⚠️ Delete ALL records, leave, and reset staff?')))return;
+    if(!(await askConfirm('Please confirm','FINAL: This cannot be undone. Proceed?')))return;
     this.records=[];this.leave=[];
     const r=await API.hydrate();
     if(r&&r.success)this.staff=r.staff||{};
@@ -3069,7 +3083,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
   async removeHoliday(id){
     const h=this.holidays.find(hol=>hol.id===id);
     if(!h)return;
-    if(!confirm('Remove "'+h.name+'" ('+h.date+')?'))return;
+    if(!(await askConfirm('Please confirm','Remove "'+h.name+'" ('+h.date+')?')))return;
     const r=await API.deleteHoliday(id);
     if(r&&r.success){
       this.holidays=this.holidays.filter(hol=>hol.id!==id);
@@ -3080,7 +3094,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
 
   async seedGhanaHolidays(){
     const year=parseInt($('ad-hol-year')?.value)||new Date().getFullYear();
-    if(!confirm('Seed all Ghana public holidays for '+year+'?\nThis adds standard holidays, estimated Eid dates, and Farmer\'s Day.'))return;
+    if(!(await askConfirm('Please confirm','Seed all Ghana public holidays for '+year+'?\nThis adds standard holidays, estimated Eid dates, and Farmer\'s Day.')))return;
     toast('Seeding holidays for '+year+'…','info');
     const r=await API.seedGhanaHolidays(year);
     if(r&&r.success){
@@ -3182,13 +3196,10 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       ? docs.map((d,i)=>`<span class="hr-doc-chip">📎 <a href="${esc(d.url)}" target="_blank">${esc(d.name)}</a> <a href="#" onclick="APP.removeHRDoc(${i});return false" style="color:var(--red)">✕</a></span>`).join('')
       : '<span style="font-size:.76rem;color:var(--text3)">No documents uploaded yet.</span>';
   }
-  removeHRDoc(i){
+  async removeHRDoc(i){
     let docs=[];try{docs=JSON.parse($('hf-docs-json').value||'[]');}catch(e){}
     const d=docs[i];if(!d)return;
-    if(!confirm('Remove this document from the staff file?\n\n'+d.name))return;
-    const typed=prompt('This cannot be undone.\n\nType DELETE to confirm removal of:\n'+d.name);
-    if(typed===null)return;
-    if(String(typed).trim().toUpperCase()!=='DELETE')return toast('Not deleted — confirmation did not match','info');
+    if(!(await askConfirm('Delete for good?','Remove this document from the staff file?\n\n'+d.name+'\n\nThis cannot be undone.','Delete',{danger:true,typeToConfirm:'DELETE'})))return;
     this.audit('Staff document removed','Document',this.staff[$('hf-id').value]?.name||'',d.name);
     docs.splice(i,1);
     $('hf-docs-json').value=JSON.stringify(docs);
@@ -3618,10 +3629,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
   async delAnnouncement(id,p){
     const a=(this._anns||[]).find(x=>x.id===id);
     const t1=a?.title||'this announcement';
-    if(!confirm('Delete this announcement?\n\n'+t1))return;
-    const t=prompt('This cannot be undone.\n\nType DELETE to confirm removal of:\n'+t1);
-    if(t===null)return;
-    if(String(t).trim().toUpperCase()!=='DELETE')return toast('Not deleted — confirmation did not match','info');
+    if(!(await askConfirm('Delete for good?','Delete this announcement?\n\n'+t1+'\n\nThis cannot be undone.','Delete',{danger:true,typeToConfirm:'DELETE'})))return;
     await API._delete('announcements','id=eq.'+encodeURIComponent(id));
     this.audit('Announcement deleted','HR',t1,'');
     toast('Announcement deleted');
@@ -3708,10 +3716,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
   }
   async delOrgDoc(id){
     const doc=(this._orgDocs||[]).find(d=>d.id===id);
-    if(!confirm('Delete this document from the library?\n\n'+(doc?.name||'')))return;
-    const t=prompt('This cannot be undone.\n\nType DELETE to confirm removal of:\n'+(doc?.name||''));
-    if(t===null)return;
-    if(String(t).trim().toUpperCase()!=='DELETE')return toast('Not deleted — confirmation did not match','info');
+    if(!(await askConfirm('Delete for good?','Delete this document from the library?\n\n'+(doc?.name||'')+'\n\nThis cannot be undone.','Delete',{danger:true,typeToConfirm:'DELETE'})))return;
     await API._delete('org_documents','id=eq.'+encodeURIComponent(id));
     this.audit('Library document deleted','Document',doc?.name||id,doc?.category||'');
     this.renderFileMgr('m-');
@@ -4244,7 +4249,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const filled=this._myKpas.some(k=>(k.kpis||[]).some(x=>(+x.self||0)>0));
     if(!filled)return $('ma-msg').innerHTML='<span style="color:var(--red)">Please rate yourself on at least one item.</span>';
     if(!+($('ma-overall')?.value||0))return $('ma-msg').innerHTML='<span style="color:var(--red)">Select your overall self-assessment under Final Assessment.</span>';
-    if(!confirm('Submit your self-assessment to '+this._sName(mgr)+'?\n\nYou will not be able to edit it afterwards.'))return;
+    if(!(await askConfirm('Please confirm','Submit your self-assessment to '+this._sName(mgr)+'?\n\nYou will not be able to edit it afterwards.')))return;
     const score=this._renderMyKPAs();
     const id=$('ma-id').value||this._uid('APR');
     const me=this.staff[this.user.id]||{};
@@ -4899,28 +4904,28 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const dupes=Object.entries(byEmail).filter(([e,names])=>names.length>1);
     if(dupes.length){
       const detail=dupes.map(([e,names])=>'• '+e+'  →  '+names.join(' AND ')).join('\n');
-      alert('PAYSLIPS NOT SENT\n\nThese staff share the same email address, so one would receive '
+      await showInfoBox('Payslips not sent',esc('These staff share the same email address, so one would receive '
         +'another person\'s payslip:\n\n'+detail
-        +'\n\nPlease correct the email addresses in Staff records, then try again.');
+        +'\n\nPlease correct the email addresses in Staff records, then try again.').replace(/\n/g,'<br>'));
       this.audit('Payslip send blocked — duplicate emails','Payroll',month,detail.replace(/\n/g,' | '));
       return;
     }
     // Warn if an address does not look valid
     const bad=withEmail.filter(r=>!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(r.email.trim()));
-    if(bad.length&&!confirm('These addresses do not look valid:\n\n'
+    if(bad.length&&!(await askConfirm('Check email addresses','These addresses do not look valid:\n\n'
       +bad.map(r=>'• '+r.name+' — '+r.email).join('\n')
-      +'\n\nSend anyway?'))return;
+      +'\n\nSend anyway?','Send anyway')))return;
     if(!withEmail.length)return toast('No staff have email addresses on file','err');
-    if(!confirm('Release payslips for '+month+'?\n\n'+withEmail.length+' staff will be notified by email that their payslip is ready to view in their portal.\n\nEach person can only open their own.'+(without.length?'\n\nNo email on file for: '+without.map(r=>r.name).join(', '):'')))return;
+    if(!(await askConfirm('Please confirm','Release payslips for '+month+'?\n\n'+withEmail.length+' staff will be notified by email that their payslip is ready to view in their portal.\n\nEach person can only open their own.'+(without.length?'\n\nNo email on file for: '+without.map(r=>r.name).join(', '):''))))return;
     showLoader('Sending payslips…');
     // Payslip password: first name (lowercase) + date of birth ddmmyyyy
     // e.g. eric14091990 — private to the individual, unlike a Staff ID.
     const files=await API._get('hr_staff_files','select=staff_id,dob')||[];
     const dobMap={};files.forEach(x=>{if(x.dob)dobMap[x.staff_id]=String(x.dob).slice(0,10);});
     const noDob=withEmail.filter(r=>!dobMap[r.id]);
-    if(noDob.length&&!confirm('These staff have no date of birth on file, so their payslip '
+    if(noDob.length&&!(await askConfirm('Missing dates of birth','These staff have no date of birth on file, so their payslip '
       +'cannot be password-protected:\n\n'+noDob.map(r=>'• '+r.name).join('\n')
-      +'\n\nAdd their date of birth in Staff Files first, or continue and send theirs unprotected?'))return;
+      +'\n\nAdd their date of birth in Staff Files first, or continue and send theirs unprotected?','Send unprotected')))return;
     const pwFor=r=>{
       const d=dobMap[r.id];if(!d)return '';
       const [y,m,dd]=d.split('-');
@@ -5147,7 +5152,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     if(run.status==='HR Review'&&this._canHRReview()){next='Finance Review';who='Finance (Ernest)';}
     else if(run.status==='Finance Review'&&this._canFinReview()){next='Pending Approval';who='the Country Leader';}
     else return toast('This run is not at your review stage','err');
-    if(!confirm('Confirm you have reviewed the payroll for '+month+' and forward it to '+who+'?'))return;
+    if(!(await askConfirm('Please confirm','Confirm you have reviewed the payroll for '+month+' and forward it to '+who+'?')))return;
     const r=await API.secureSave('payroll_runs',[{id:'RUN-'+month,month,status:next,
       approver_note:'',updated_at:new Date().toISOString()}]);
     if(!r)return toast('Failed — '+(API.lastError||'unknown'),'err');
@@ -5194,8 +5199,8 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     if(!this._payCalc||!this._payCalc.length)return toast('Recalculate first','err');
     const month=$(p+'pay-month').value;
     const t=this._payTotals();
-    if(!confirm('Submit payroll for '+month+' for review?\n\nIt goes to HR, then Finance, then the Country Leader for final approval.\n\n'
-      +t.staff+' staff · Net payout '+this._ghs(t.net)+'\n\nOnce submitted it cannot be edited until it is approved or returned.'))return;
+    if(!(await askConfirm('Submit payroll?','Submit payroll for '+month+' for review?\n\nIt goes to HR, then Finance, then the Country Leader for final approval.\n\n'
+      +t.staff+' staff · Net payout '+this._ghs(t.net)+'\n\nOnce submitted it cannot be edited until it is approved or returned.','Submit')))return;
     await this.savePayrollRun(p);
     const r=await API.secureSave('payroll_runs',[{id:'RUN-'+month,month,
       status:'HR Review',submitted_by:this.user.name,submitted_at:new Date().toISOString(),approver_note:''}]);
@@ -5212,8 +5217,8 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     if(!this._canApprove())return toast('Only the Country Leader can approve payroll','err');
     const month=$(p+'pay-month').value;
     const t=this._curRun?.totals?JSON.parse(this._curRun.totals):this._payTotals();
-    if(!confirm('Approve payroll for '+month+'?\n\n'+(t.staff||'?')+' staff · Net payout '
-      +this._ghs(t.net||0)+'\n\nOnce approved, Finance can issue payslips and the bank advice.'))return;
+    if(!(await askConfirm('Approve payroll?','Approve payroll for '+month+'?\n\n'+(t.staff||'?')+' staff · Net payout '
+      +this._ghs(t.net||0)+'\n\nOnce approved, Finance can issue payslips and the bank advice.','Approve')))return;
     const r=await API.secureSave('payroll_runs',[{id:'RUN-'+month,month,
       status:'Approved',approved_by:this.user.name,approved_at:new Date().toISOString(),approver_note:''}]);
     if(!r)return toast('Approval failed: '+(API.lastError||'unknown'),'err');
@@ -5228,7 +5233,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
   }
   async returnPayrollRun(p){
     if(!this._canApprove())return toast('Only the Country Leader can return payroll','err');
-    const note=prompt('Why are you returning this payroll run?\n\nFinance will see this note.');
+    const note=await askText('Return payroll run','Why are you returning this payroll run? Finance will see this note.',{okLabel:'Return run',required:true});
     if(note===null)return;
     if(!note.trim())return toast('Please give a reason','err');
     const month=$(p+'pay-month').value;
@@ -5505,10 +5510,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const a=(this._assets||[]).find(x=>String(x.id)===String(id));if(!a)return;
     const who=id+' — '+(a.name||'');
     if(a.status==='Assigned')return toast('This asset is still assigned to '+this._sName(a.assigned_to)+'. Record a return first.','err');
-    if(!confirm('Delete this asset from the register?\n\n'+who+'\n\nConsider setting the status to Retired or Disposed instead, so the history is preserved.'))return;
-    const t=prompt('This cannot be undone.\n\nType DELETE to confirm removal of:\n'+who);
-    if(t===null)return;
-    if(String(t).trim().toUpperCase()!=='DELETE')return toast('Not deleted — confirmation did not match','info');
+    if(!(await askConfirm('Delete for good?','Delete this asset from the register?\n\n'+who+'\n\nConsider setting the status to Retired or Disposed instead, so the history is preserved.'+'\n\nThis cannot be undone.','Delete',{danger:true,typeToConfirm:'DELETE'})))return;
     await API._delete('assets','id=eq.'+encodeURIComponent(id));
     this.audit('Asset deleted','HR',a.name||'',id);
     toast('Asset deleted');this.renderAssets();
@@ -5619,13 +5621,10 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       ? docs.map((d,i)=>`<span class="hr-doc-chip">📎 <a href="${esc(d.url)}" target="_blank">${esc(d.name)}</a> <a href="#" onclick="APP.removeCaseDoc(${i});return false" style="color:var(--red)">✕</a></span>`).join('')
       : '<span style="font-size:.76rem;color:var(--text3)">No documents attached yet.</span>';
   }
-  removeCaseDoc(i){
+  async removeCaseDoc(i){
     let docs=[];try{docs=JSON.parse($('cs-docs-json').value||'[]');}catch(e){}
     const d=docs[i];if(!d)return;
-    if(!confirm('Remove this document from the case file?\n\n'+d.name))return;
-    const t=prompt('This cannot be undone.\n\nType DELETE to confirm removal of:\n'+d.name);
-    if(t===null)return;
-    if(String(t).trim().toUpperCase()!=='DELETE')return toast('Not deleted — confirmation did not match','info');
+    if(!(await askConfirm('Delete for good?','Remove this document from the case file?\n\n'+d.name+'\n\nThis cannot be undone.','Delete',{danger:true,typeToConfirm:'DELETE'})))return;
     this.audit('Case document removed','Security',this._sName($('cs-staff').value),d.name);
     docs.splice(i,1);
     $('cs-docs-json').value=JSON.stringify(docs);
@@ -5658,10 +5657,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       return toast('Only people with the Cases privilege can delete a case file','err');
     const c=(this._caseRows||[]).find(x=>x.id===id);if(!c)return;
     const who=(c.case_ref||id)+' — '+this._sName(c.staff_id);
-    if(!confirm('Delete this case file?\n\n'+who+'\n\nDisciplinary records are normally retained. Consider closing the case instead.'))return;
-    const t=prompt('This cannot be undone.\n\nType DELETE to confirm removal of:\n'+who);
-    if(t===null)return;
-    if(String(t).trim().toUpperCase()!=='DELETE')return toast('Not deleted — confirmation did not match','info');
+    if(!(await askConfirm('Delete for good?','Delete this case file?\n\n'+who+'\n\nDisciplinary records are normally retained. Consider closing the case instead.'+'\n\nThis cannot be undone.','Delete',{danger:true,typeToConfirm:'DELETE'})))return;
     await API.secureDelete('hr_cases','id=eq.'+encodeURIComponent(id));
     this.audit('CASE FILE DELETED','Security',this._sName(c.staff_id),(c.case_ref||id)+' · '+(c.case_type||''));
     toast('Case deleted');
@@ -5736,8 +5732,8 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     if(complete){
       if(!+$('mr-mgroverall').value)return $('mr-msg').innerHTML='<span style="color:var(--red)">Select your overall assessment.</span>';
       const unrated=this._mrKpas.some(k=>(k.kpis||[]).some(x=>(+x.self>0)&&!(+x.mgr>0)));
-      if(unrated&&!confirm('Some items the staff member rated have no rating from you.\n\nComplete anyway?'))return;
-      if(!confirm('Complete this review and send it to HR?\n\nFinal score: '+finalScore.toFixed(2)+'/5\n\nIt cannot be edited afterwards.'))return;
+      if(unrated&&!(await askConfirm('Please confirm','Some items the staff member rated have no rating from you.\n\nComplete anyway?')))return;
+      if(!(await askConfirm('Please confirm','Complete this review and send it to HR?\n\nFinal score: '+finalScore.toFixed(2)+'/5\n\nIt cannot be edited afterwards.')))return;
     }
     $('mr-msg').innerHTML='<span style="color:var(--teal-ink)">⏳ Saving…</span>';
     const upd={id,staff_id:r.staff_id,period:r.period,review_type:r.review_type,line_manager:this.user.id,
@@ -5768,10 +5764,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
   async deleteAppraisal(id){
     const r=(this._perfRows||[]).find(x=>x.id===id);if(!r)return;
     const who=this._sName(r.staff_id)+' — '+(r.period||'');
-    if(!confirm('Delete this appraisal record?\n\n'+who))return;
-    const t=prompt('This cannot be undone.\n\nType DELETE to confirm removal of:\n'+who);
-    if(t===null)return;
-    if(String(t).trim().toUpperCase()!=='DELETE')return toast('Not deleted — confirmation did not match','info');
+    if(!(await askConfirm('Delete for good?','Delete this appraisal record?\n\n'+who+'\n\nThis cannot be undone.','Delete',{danger:true,typeToConfirm:'DELETE'})))return;
     const ok=await API._delete('performance_appraisals','id=eq.'+encodeURIComponent(id));
     this.audit('Appraisal deleted','HR',this._sName(r.staff_id),(r.period||'')+' · score '+(r.final_score||0));
     toast('Appraisal deleted');
@@ -5839,15 +5832,13 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       :'<tr><td colspan="5" style="color:var(--text3);font-size:.8rem">No sign-in attempts recorded yet.</td></tr>';
   }
   async endSession(sid,staffId){
-    if(!confirm('Sign out '+(this._sName(staffId)||staffId)+'?\nThey will need to sign in again.'))return;
+    if(!(await askConfirm('Please confirm','Sign out '+(this._sName(staffId)||staffId)+'?\nThey will need to sign in again.')))return;
     await API.adminEndSessions(String(sid));
     this.audit('Session ended by admin','Security',this._sName(staffId)||staffId,'');
     toast('Signed out');this.renderSecurity();
   }
   async endAllSessions(){
-    if(!confirm('Sign EVERYONE out, including yourself?\n\nAll staff will need to sign in again.'))return;
-    const t=prompt('Type SIGNOUT to confirm.');
-    if(String(t||'').trim().toUpperCase()!=='SIGNOUT')return toast('Cancelled','info');
+    if(!(await askConfirm('Sign everyone out?','Everyone, including you, will need to sign in again.','Sign everyone out',{danger:true,typeToConfirm:'SIGNOUT'})))return toast('Cancelled','info');
     await API.adminEndSessions(null);
     this.audit('All sessions ended','Security','','admin action');
     toast('Everyone signed out');this.renderSecurity();
@@ -5900,8 +5891,8 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const s=this.staff[id];if(!s)return;
     const isActive=s.active!==false;
     if(isActive){
-      if(!confirm('Deactivate '+s.name+'?\n\nThey will no longer be able to sign in or clock in, but all their\nrecords, leave history and appraisals are kept.'))return;
-      const reason=prompt('Reason for leaving (resignation, end of contract, etc.)');
+      if(!(await askConfirm('Please confirm','Deactivate '+s.name+'?\n\nThey will no longer be able to sign in or clock in, but all their\nrecords, leave history and appraisals are kept.')))return;
+      const reason=await askText('Reason for leaving','For example: resignation, end of contract.',{okLabel:'Deactivate'});
       if(reason===null)return;
       const r=await API._update('staff','id=eq.'+encodeURIComponent(id),
         {active:false,exit_date:new Date().toISOString().slice(0,10),exit_reason:String(reason||'').trim()});
@@ -5910,7 +5901,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       this.audit('Staff deactivated','Staff',s.name,String(reason||''));
       toast(s.name+' deactivated — records kept');
     } else {
-      if(!confirm('Reactivate '+s.name+'?\n\nThey will be able to sign in and clock in again.'))return;
+      if(!(await askConfirm('Please confirm','Reactivate '+s.name+'?\n\nThey will be able to sign in and clock in again.')))return;
       const r=await API._update('staff','id=eq.'+encodeURIComponent(id),{active:true,exit_date:null,exit_reason:''});
       if(r===null)return toast('Failed: '+(API.lastError||''),'err');
       s.active=true;this._cacheS();
@@ -6219,7 +6210,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
   }
 
   async deactivateDelegation(prefix){
-    if(!confirm('Deactivate the current delegation?'))return;
+    if(!(await askConfirm('Please confirm','Deactivate the current delegation?')))return;
     const deleg={active:false,delegateId:'',startDate:'',endDate:'',updatedAt:new Date().toISOString()};
     await API._upsert('settings',[{key:'cl_delegation',value:JSON.stringify(deleg),updated_at:new Date().toISOString()}]);
     localStorage.removeItem('thp_delegation');

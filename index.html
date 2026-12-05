@@ -49,9 +49,8 @@
         <div class="lc-title">Smart<br><span>Attendance</span></div>
 </div>
         <div class="lc-video-wrap">
-          <video class="lc-video" autoplay muted loop playsinline preload="metadata" poster="farmers-poster.jpg">
-            <source src="farmers.mp4" type="video/mp4">
-          </video>
+          <!-- Item 41: the 1 MB video only loads on large screens with a good connection; phones get the poster image -->
+          <video class="lc-video" muted loop playsinline preload="none" poster="farmers-poster.jpg" data-src="farmers.mp4" aria-hidden="true"></video>
         </div>
       </div>
       <!-- floating decorations -->
