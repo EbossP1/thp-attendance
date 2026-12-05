@@ -3358,9 +3358,31 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
           ${expired?'<div class="priv-exp">ended</div>':''}${blocked&&has?'<div class="priv-exp">not shown: staff role</div>':''}
         </td>`;}).join('');
       const words=this.PRIVS.filter(v=>this._privHas(p,v.key,i)&&!(v.managerOnly&&!isMgr)).map(v=>v.label);
-      return head+`<tr><td><strong>${esc(s.name)}</strong><br><span style="font-size:.75rem;color:var(--text3)">${esc(i)} · ${esc(roleLabel(s.role))}</span></td>${cells}
+      return head+`<tr><td><strong>${esc(s.name)}</strong><br><span style="font-size:.75rem;color:var(--text3)">${esc(i)} · ${esc(roleLabel(s.role))}</span><br><button class="bsm bsm-teal" style="margin-top:.3rem" onclick="APP.previewAccess('${esc(i)}')">👁 See as them</button></td>${cells}
         <td style="font-size:.78rem;color:var(--text2);min-width:140px">${words.length?esc(words.join(', ')):'Their own records only'}</td></tr>`;
     }).join('');
+  }
+  /* F7: show the admin exactly which menus a person will see */
+  previewAccess(id){
+    const s=this.staff[id];if(!s)return;
+    const p=this._privEdit||this._priv||{};
+    const sb=isManagerRole(s.role)?'sb-mgr':'sb-staff';
+    const items=[...document.querySelectorAll('#'+sb+' .nav-item')].filter(el=>{
+      if(el.classList.contains('cl-only-tab')&&id!==COUNTRY_LEADER_ID)return false;
+      const m=(el.getAttribute('onclick')||'').match(/showPanel\('([^']+)'/);
+      const k=m?this._panelPriv(m[1]):null;
+      return !k||this._privHas(p,k,id);
+    }).map(el=>{
+      const g=el.closest('.nav-group');
+      const grp=g?(g.querySelector('.grp-label')?.textContent||'').trim():'';
+      return {grp,label:(el.textContent||'').replace(/\s+/g,' ').trim()};
+    });
+    const groups={};items.forEach(x=>{(groups[x.grp||'Menu']=groups[x.grp||'Menu']||[]).push(x.label);});
+    const html='<p>'+esc(s.name)+' signs in as <strong>'+esc(roleLabel(s.role))+'</strong> and will see these '+items.length+' menu items'
+      +(this._privDirty?' (including changes not saved yet)':'')+':</p>'
+      +Object.entries(groups).map(([g,l])=>'<div style="margin:.5rem 0"><div style="font-weight:700;font-size:.78rem;color:var(--navy);text-transform:uppercase;letter-spacing:.04em">'+esc(g)+'</div>'
+        +'<div style="font-size:.85rem">'+l.map(esc).join(' · ')+'</div></div>').join('');
+    showInfoBox('What '+s.name.split(' ')[0]+' sees',html);
   }
   _privToggle(el){
     const p=this._privEdit;const k=el.dataset.k,id=el.value;
