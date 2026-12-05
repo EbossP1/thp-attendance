@@ -1148,8 +1148,25 @@ class App{
   _qrParam(){
     /* The QR landing page was retired (it let anyone clock in for anyone).
        A ?staff= link now simply opens the normal sign-in page. */
-    if(new URLSearchParams(window.location.search).has('staff'))
+    const q=new URLSearchParams(window.location.search);
+    /* F1: a "Review this request" link in a leave email (?leave=<id>) is kept
+       until the person is signed in, then opens that request directly. */
+    if(q.has('leave')){try{sessionStorage.setItem('thp_open_leave',q.get('leave'));}catch(e){}}
+    if(q.has('staff')||q.has('leave'))
       history.replaceState(null,'',window.location.pathname);
+  }
+  _openLeaveFromLink(){
+    let id='';try{id=sessionStorage.getItem('thp_open_leave')||'';}catch(e){}
+    if(!id||!this.user)return;
+    try{sessionStorage.removeItem('thp_open_leave');}catch(e){}
+    setTimeout(()=>{
+      const lv=this.leave.find(l=>String(l.id)===String(id));
+      if(!lv)return toast('That leave request was not found. It may have been withdrawn.','info');
+      const stage=this._leaveStageFor(lv,this.user.id);
+      if(!stage)return toast(lv.status==='Pending'?'That request is not waiting for you.':'That request has already been '+esc(String(lv.status).toLowerCase())+'.','info');
+      try{showPanel('m-leave','sb-mgr',null);}catch(e){}
+      this.renderMgrLeave();this.openLeaveModal(lv.id);
+    },700);
   }
 
   /* ── QR clock ── */
@@ -1284,7 +1301,7 @@ class App{
         this._checkDefaultPass('mgr');this._renderProfileForm('m-');this._renderMgrLeaveBal();
         if(id===COUNTRY_LEADER_ID){const dn=$('nav-mgr-deleg');if(dn)dn.classList.remove('cl-only-tab');const dm=$('mob-mgr-deleg');if(dm)dm.classList.remove('cl-only-tab');}
         this._applyPrivileges(id);this._checkContractReminders();
-        this._startAutoClockOut();this._checkClockInReminder();
+        this._startAutoClockOut();this._checkClockInReminder();this._openLeaveFromLink();
         if(isDefault||isTempPass){setTimeout(()=>showPanel('m-chpw','sb-mgr',null),400);if(isTempPass)setTimeout(()=>toast('🔐 You logged in with a temporary password. Please set a new one now.','info'),1500);}
         hideLoader();
       },100);
@@ -1300,7 +1317,7 @@ class App{
         this._applyPrivileges(id);
         if($('unit-display'))$('unit-display').textContent=this.user.unit;
         this._filterLeaveByGender();this._checkDefaultPass('');this._renderProfileForm('');
-        this._startAutoClockOut();this._checkClockInReminder();
+        this._startAutoClockOut();this._checkClockInReminder();this._openLeaveFromLink();
         if(isDefault||isTempPass){setTimeout(()=>showPanel('p-chpw','sb-staff',null),400);setTimeout(()=>toast(isTempPass?'🔐 You logged in with a temporary password. Please set a new one now.':'⚠️ Please change your default password.','info'),1500);}
         hideLoader();
       },100);
@@ -6582,7 +6599,7 @@ const APP=new App();
         if(id===COUNTRY_LEADER_ID){const dn=$('nav-mgr-deleg');if(dn)dn.classList.remove('cl-only-tab');const dm=$('mob-mgr-deleg');if(dm)dm.classList.remove('cl-only-tab');}
         if(typeof APP!=='undefined'&&APP._applyPrivileges)APP._applyPrivileges(id);
         if(typeof APP!=='undefined'&&APP._checkContractReminders)APP._checkContractReminders();
-        APP._startAutoClockOut();APP._checkClockInReminder();
+        APP._startAutoClockOut();APP._checkClockInReminder();APP._openLeaveFromLink();
         
       }catch(e){console.error('Dashboard setup error:',e);toast('Some parts of the dashboard did not load. Refresh to try again.','err');}
         finally{hideLoader();}
@@ -6600,7 +6617,7 @@ const APP=new App();
         APP._applyPrivileges(id);
         if($('unit-display'))$('unit-display').textContent=APP.user.unit;
         APP._filterLeaveByGender();APP._checkDefaultPass('');APP._renderProfileForm('');
-        APP._startAutoClockOut();APP._checkClockInReminder();
+        APP._startAutoClockOut();APP._checkClockInReminder();APP._openLeaveFromLink();
         
       }catch(e){console.error('Dashboard setup error:',e);toast('Some parts of the dashboard did not load. Refresh to try again.','err');}
         finally{hideLoader();}
