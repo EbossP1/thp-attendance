@@ -95,8 +95,54 @@ const sameDay=(dateStr)=>{if(!dateStr)return false;const d=new Date(dateStr);ret
 ═══════════════════════════════════════════════ */
 const AV_COLORS=['#2D3592','#3DBFB8','#F5A623','#22c55e','#ef4444','#818cf8','#06b6d4','#f97316','#a855f7','#ec4899'];
 function avColor(name){ return AV_COLORS[name.charCodeAt(0)%AV_COLORS.length]; }
-function ini(s){ return s.split(' ').map(w=>w[0]).join('').toUpperCase().slice(0,2); }
-function roleLabel(r){const m={'country_leader':'Country Leader','manager':'Manager','staff':'Staff','admin':'Admin'};return m[r]||r||'Staff';}
+function ini(s){ return esc(String(s||'').split(' ').map(w=>w[0]||'').join('').toUpperCase().slice(0,2)); }
+function roleLabel(r){const m={'country_leader':'Country Leader','manager':'Manager','staff':'Staff','admin':'Admin'};return m[r]||esc(r)||'Staff';}
+
+/* ── Safe text (review item 28) ──
+   esc() turns text people typed (names, reasons, notes…) into plain
+   text before it is put into the page, so it can never run as code. */
+function esc(v){
+  if(v===null||v===undefined)return'';
+  return String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+/* Safety net for any spot esc() missed: everything the app writes with
+   innerHTML is checked, and anything the app itself never produces
+   (scripts, frames, javascript: links, onerror/onload-style handlers,
+   handlers that don't call the app) is removed before it reaches the page. */
+(function(){
+  const desc=Object.getOwnPropertyDescriptor(Element.prototype,'innerHTML');
+  if(!desc||!desc.set||window.__thpSafeHTML)return;
+  window.__thpSafeHTML=true;
+  const BAD_TAGS=/^(script|iframe|frame|frameset|object|embed|base|meta|link|form|svg|math|template|style|noscript)$/i;
+  const OK_EVENTS=/^on(click|change|input|keydown)$/i;
+  const OK_CALL=/^\s*(return\s+)?(APP\.|SYNC\.|window\.(print|close)\b|this\.|showPanel\(|closeModal\(|toggleSB\(|toggleNavGroup\(|togglePass\(|closeAllSB\(|\$\(|if\s*\()/;
+  const BAD_CALL=/fetch\s*\(|XMLHttpRequest|eval\s*\(|Function\s*\(|import\s*\(|document\.cookie|localStorage|sessionStorage|location\s*=|\.src\s*=|atob\s*\(|setTimeout\s*\(\s*['"`]|innerHTML/;
+  const URL_ATTR=/^(href|src|action|formaction|xlink:href|poster|data)$/i;
+  function clean(root){
+    const all=root.querySelectorAll('*');
+    for(const el of all){
+      if(BAD_TAGS.test(el.tagName)){el.remove();continue;}
+      for(const a of [...el.attributes]){
+        const n=a.name,v=a.value;
+        if(/^on/i.test(n)){
+          if(!OK_EVENTS.test(n)||!OK_CALL.test(v)||BAD_CALL.test(v))el.removeAttribute(n);
+        }else if(URL_ATTR.test(n)&&/^\s*(javascript|vbscript|data:text\/html)/i.test(v.replace(/[\u0000-\u001f\s]+/g,''))){
+          el.removeAttribute(n);
+        }else if(n==='srcdoc'){el.removeAttribute(n);}
+      }
+    }
+  }
+  Object.defineProperty(Element.prototype,'innerHTML',{
+    configurable:true,enumerable:desc.enumerable,get:desc.get,
+    set(html){
+      const s=html==null?'':String(html);
+      if(s.indexOf('<')===-1||this instanceof HTMLScriptElement||this instanceof HTMLStyleElement){desc.set.call(this,s);return;}
+      const t=document.createElement('template');desc.set.call(t,s);
+      clean(t.content);
+      this.replaceChildren(t.content);
+    }
+  });
+})();
 
 function toast(msg,type='ok'){
   const el=document.createElement('div'); el.className='toast '+type;
@@ -1162,7 +1208,7 @@ class App{
       return;
     }
 
-    if(msg)msg.innerHTML=`<span style="color:var(--green)">✓ Temporary password sent to <strong>${result.email}</strong>.<br>Check your inbox (and spam folder), then come back and sign in.</span>`;
+    if(msg)msg.innerHTML=`<span style="color:var(--green)">✓ Temporary password sent to <strong>${esc(result.email)}</strong>.<br>Check your inbox (and spam folder), then come back and sign in.</span>`;
     // Clear input and disable button briefly
     if($('forgot-id'))$('forgot-id').value='';
     if(btn){btn.disabled=true;setTimeout(()=>{btn.disabled=false;},10000);}
@@ -1339,7 +1385,7 @@ class App{
   }
 
   /* ── Staff logs ── */
-  _wmBadge(r){return r.work_mode&&r.work_mode!=='Office'?`<span style="font-size:.66rem;display:inline-block;padding:1px 5px;border-radius:4px;background:rgba(61,191,184,.15);color:var(--teal);margin-left:3px">${r.work_mode}</span>`:'';}
+  _wmBadge(r){return r.work_mode&&r.work_mode!=='Office'?`<span style="font-size:.66rem;display:inline-block;padding:1px 5px;border-radius:4px;background:rgba(61,191,184,.15);color:var(--teal);margin-left:3px">${esc(r.work_mode)}</span>`:'';}
   renderStaffLogs(){
     const mv=$('st-mth')?.value;
     let recs=this.records.filter(r=>r.id===this.user.id);
@@ -1350,7 +1396,7 @@ class App{
     this._updateSortHeaders('st-table',this._sort.st);
     const body=$('st-logs');
     if(!recs.length){body.innerHTML='<tr><td colspan="6"><div class="empty"><div class="empty-ico">📭</div>No records found</div></td></tr>';return;}
-    body.innerHTML=recs.map(r=>`<tr><td>${fmtD(r.date||r.in)}</td><td>${r.unit}${this._wmBadge(r)}</td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'<span style="color:var(--teal)">Active</span>'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td></tr>`).join('');
+    body.innerHTML=recs.map(r=>`<tr><td>${fmtD(r.date||r.in)}</td><td>${esc(r.unit)}${this._wmBadge(r)}</td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'<span style="color:var(--teal)">Active</span>'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td></tr>`).join('');
   }
   setStFilter(key,val,el){
     this._stFilter[key]=val;
@@ -1368,7 +1414,7 @@ class App{
     const cnt=$('mgr-my-count');if(cnt)cnt.textContent=recs.length;
     const body=$('mgr-my-logs-body');if(!body)return;
     if(!recs.length){body.innerHTML='<tr><td colspan="6"><div class="empty"><div class="empty-ico">📭</div>No records found</div></td></tr>';return;}
-    body.innerHTML=recs.map(r=>`<tr><td>${fmtD(r.date||r.in)}</td><td>${r.unit}${this._wmBadge(r)}</td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'<span style="color:var(--teal)">Active</span>'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td></tr>`).join('');
+    body.innerHTML=recs.map(r=>`<tr><td>${fmtD(r.date||r.in)}</td><td>${esc(r.unit)}${this._wmBadge(r)}</td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'<span style="color:var(--teal)">Active</span>'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td></tr>`).join('');
   }
 
   /* ── Leave balances ── */
@@ -1407,7 +1453,7 @@ class App{
         .filter(([id,s])=>SUPERVISOR_ROLES.includes(s.role)&&id!==uid&&id!==COUNTRY_LEADER_ID)
         .sort((a,b)=>a[1].name.localeCompare(b[1].name));
       supSel.innerHTML='<option value="">— Select supervisor —</option>'+
-        managers.map(([id,s])=>`<option value="${id}">${s.name} (${s.unit})</option>`).join('');
+        managers.map(([id,s])=>`<option value="${id}">${esc(s.name)} (${esc(s.unit)})</option>`).join('');
       const agathaName=this.staff[COUNTRY_LEADER_ID]?.name||'Agatha Quayson';
       finalSel.innerHTML=`<option value="${COUNTRY_LEADER_ID}">${agathaName} — Country Leader</option>`;
       finalSel.value=COUNTRY_LEADER_ID;finalSel.disabled=true;
@@ -1420,7 +1466,7 @@ class App{
     if(supId){
       const supName=this.staff[supId]?.name||supId;
       const finalName=this.staff[COUNTRY_LEADER_ID]?.name||'Agatha Quayson';
-      path.textContent=`${supName} → ${finalName} (Country Leader)`;
+      path.textContent=`${esc(supName)} → ${esc(finalName)} (Country Leader)`;
       info.style.display='block';
     } else {info.style.display='none';}
   }
@@ -1494,9 +1540,9 @@ class App{
       const fa=l.finalApproverStatus||l.hrStatus||'Pending';
       const faName=this.staff[l.finalApproverId]?.name||'Final Approver';
       const faLabel=fa==='Approved'?'✓ Approved':fa==='Rejected'?'✗ Rejected':fa==='Waiting'?'⏳ Awaiting supervisor':'⏳ Pending';
-      const faBdg=`<span class="stage-badge ${fa==='Approved'?'stage-ok':fa==='Rejected'?'stage-rej':'stage-pend'}"><div style="font-size:.68rem;opacity:.7">${faName}</div>${faLabel}</span>`;
+      const faBdg=`<span class="stage-badge ${fa==='Approved'?'stage-ok':fa==='Rejected'?'stage-rej':'stage-pend'}"><div style="font-size:.68rem;opacity:.7">${esc(faName)}</div>${faLabel}</span>`;
       const note=l.finalApproverNote||l.supervisorNote||'—';
-      return`<tr><td>${l.type}</td><td>${fmtISO(l.startDate)}</td><td>${fmtISO(l.endDate)}</td><td>${l.days}</td><td>${faBdg}</td><td style="font-size:.74rem">${note}</td></tr>`;
+      return`<tr><td>${esc(l.type)}</td><td>${fmtISO(l.startDate)}</td><td>${fmtISO(l.endDate)}</td><td>${l.days}</td><td>${faBdg}</td><td style="font-size:.74rem">${esc(note)}</td></tr>`;
     }).join(''):'<tr><td colspan="6"><div class="empty"><div class="empty-ico">🌴</div>No leave requests</div></td></tr>';
   }
 
@@ -1540,10 +1586,10 @@ class App{
     const tr=todayRecs.slice().reverse();
     const leaveRows=onLeaveToday.map(([id,s])=>{
       const lv=leaveOnDate(this.leave,id,todayISOStr);
-      return`<tr style="opacity:.8"><td><strong>${s.name}</strong></td><td>${s.unit}</td><td colspan="3" style="color:var(--text2);font-style:italic">On leave</td><td><span class="badge" style="background:rgba(99,102,241,.15);color:#4338ca">🌴 ${lv.type}</span></td></tr>`;
+      return`<tr style="opacity:.8"><td><strong>${esc(s.name)}</strong></td><td>${esc(s.unit)}</td><td colspan="3" style="color:var(--text2);font-style:italic">On leave</td><td><span class="badge" style="background:rgba(99,102,241,.15);color:#4338ca">🌴 ${esc(lv.type)}</span></td></tr>`;
     }).join('');
     if(!tr.length&&!leaveRows){body.innerHTML='<tr><td colspan="6"><div class="empty"><div class="empty-ico">📭</div>No attendance today</div></td></tr>';return;}
-    body.innerHTML=tr.map(r=>`<tr><td><strong>${r.name}</strong></td><td>${r.unit}</td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'<span style="color:var(--teal)">Active</span>'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td></tr>`).join('')+leaveRows;
+    body.innerHTML=tr.map(r=>`<tr><td><strong>${esc(r.name)}</strong></td><td>${esc(r.unit)}</td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'<span style="color:var(--teal)">Active</span>'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td></tr>`).join('')+leaveRows;
   }
   renderMgrRecs(){
     const mv=$('mgr-mth')?.value,srch=($('mgr-srch')?.value||'').toLowerCase();
@@ -1556,7 +1602,7 @@ class App{
     this._updateSortHeaders('mgr-table',this._sort.mgr);
     const body=$('mgr-recs-body');
     if(!recs.length){body.innerHTML='<tr><td colspan="6"><div class="empty"><div class="empty-ico">📭</div>No records</div></td></tr>';return;}
-    body.innerHTML=recs.map(r=>`<tr><td>${fmtD(r.date||r.in)}</td><td><strong>${r.name}</strong></td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'<span style="color:var(--teal)">Active</span>'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td></tr>`).join('');
+    body.innerHTML=recs.map(r=>`<tr><td>${fmtD(r.date||r.in)}</td><td><strong>${esc(r.name)}</strong></td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'<span style="color:var(--teal)">Active</span>'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td></tr>`).join('');
   }
   setMgrFilter(key,val,el){this._mgrFilter[key]=val;el.closest('.filter-chips').querySelectorAll('.chip').forEach(c=>c.classList.remove('active'));el.classList.add('active');this.renderMgrRecs();}
   clearMgrFilters(){this._mgrFilter={status:''};if($('mgr-srch'))$('mgr-srch').value='';if($('mgr-mth'))$('mgr-mth').value='';document.querySelectorAll('#m-recs .chip').forEach(c=>c.classList.remove('active'));document.querySelector('#m-recs .chip-all')?.classList.add('active');this.renderMgrRecs();}
@@ -1704,7 +1750,7 @@ class App{
       const finName=this.staff[l.finalApproverId]?.name||l.finalApproverId||'—';
       const note=l.finalApproverNote||l.supervisorNote||'—';
       const editBtn=l.status==='Pending'?`<br><button class="bsm" style="margin-top:4px;font-size:.68rem;background:var(--surf2);border:1px solid var(--border);color:var(--text2)" onclick="APP.openLeaveEditModal('${l.id}')">✏ Edit dates</button>`:'';
-      return`<tr><td>${l.type}</td><td>${fmtISO(l.startDate)}</td><td>${fmtISO(l.endDate)}</td><td>${l.days}</td><td><div style="font-size:.7rem;color:var(--text3)">${supName}</div>${_bdg(l.supervisorStatus,true)}</td><td><div style="font-size:.7rem;color:var(--text3)">${finName}</div>${_bdg(l.finalApproverStatus||l.hrStatus)}</td><td>${_bdg(l.status)}${editBtn}</td><td style="font-size:.74rem;color:var(--text2)">${note}</td></tr>`;
+      return`<tr><td>${esc(l.type)}</td><td>${fmtISO(l.startDate)}</td><td>${fmtISO(l.endDate)}</td><td>${l.days}</td><td><div style="font-size:.7rem;color:var(--text3)">${esc(supName)}</div>${_bdg(l.supervisorStatus,true)}</td><td><div style="font-size:.7rem;color:var(--text3)">${finName}</div>${_bdg(l.finalApproverStatus||l.hrStatus)}</td><td>${_bdg(l.status)}${editBtn}</td><td style="font-size:.74rem;color:var(--text2)">${note}</td></tr>`;
     }).join('');
   }
 
@@ -1785,11 +1831,11 @@ class App{
       : this.leave.filter(l=>l.supervisorId===uid&&l.supervisorStatus==='Pending');
     if(!items.length){body.innerHTML='<tr><td colspan="7"><div class="empty"><div class="empty-ico">🏖</div>No pending requests</div></td></tr>';return;}
     body.innerHTML=items.slice().reverse().map(l=>`<tr>
-      <td><strong>${l.name}</strong><div style="font-size:.68rem;color:var(--text2)">${l.unit}</div></td>
-      <td>${l.type}</td>
+      <td><strong>${esc(l.name)}</strong><div style="font-size:.68rem;color:var(--text2)">${esc(l.unit)}</div></td>
+      <td>${esc(l.type)}</td>
       <td style="font-size:.76rem">${fmtISO(l.startDate)} → ${fmtISO(l.endDate)}</td>
       <td>${l.days}</td>
-      <td style="font-size:.75rem;color:var(--text2)">${l.reason||'—'}</td>
+      <td style="font-size:.75rem;color:var(--text2)">${esc(l.reason||'—')}</td>
       <td>${l.sickNote?this._renderSickNoteLink(l.sickNote):'—'}</td>
       <td><button class="bsm bsm-navy" onclick="APP.openLeaveModal('${l.id}')">👁 Review</button></td>
     </tr>`).join('');
@@ -1803,9 +1849,9 @@ class App{
     const items=f?unique.filter(l=>l.status===f):unique;
     if(!items.length){body.innerHTML='<tr><td colspan="9"><div class="empty"><div class="empty-ico">🏖</div>No leave requests</div></td></tr>';return;}
     body.innerHTML=items.slice().reverse().map(l=>`<tr>
-      <td><strong>${l.name}</strong></td><td style="color:var(--text2);font-size:.76rem">${l.unit}</td><td>${l.type}</td>
+      <td><strong>${esc(l.name)}</strong></td><td style="color:var(--text2);font-size:.76rem">${esc(l.unit)}</td><td>${esc(l.type)}</td>
       <td style="font-size:.76rem">${fmtISO(l.startDate)} → ${fmtISO(l.endDate)}</td><td>${l.days}</td>
-      <td style="font-size:.76rem;color:var(--text2)">${l.reason||'—'}</td>
+      <td style="font-size:.76rem;color:var(--text2)">${esc(l.reason||'—')}</td>
       <td><span class="stage-badge ${l.supervisorStatus==='Approved'?'stage-ok':l.supervisorStatus==='Rejected'?'stage-rej':'stage-pend'}">${l.supervisorStatus==='N/A'?'Skipped':l.supervisorStatus}</span></td>
       <td><span class="stage-badge ${(l.finalApproverStatus||l.hrStatus)==='Approved'?'stage-ok':(l.finalApproverStatus||l.hrStatus)==='Rejected'?'stage-rej':'stage-pend'}">${l.finalApproverStatus||l.hrStatus||'Pending'}</span></td>
       <td><button class="bsm bsm-navy" onclick="APP.openLeaveModal('${l.id}')">Review</button></td>
@@ -1846,13 +1892,13 @@ class App{
         ?'<span class="stage-badge stage-ok">✓ Approved</span>'
         :'<span class="stage-badge stage-rej">✗ Rejected</span>';
       return`<tr>
-        <td><strong>${l.name}</strong></td>
-        <td style="font-size:.76rem;color:var(--text2)">${l.unit}</td>
-        <td>${l.type}</td>
+        <td><strong>${esc(l.name)}</strong></td>
+        <td style="font-size:.76rem;color:var(--text2)">${esc(l.unit)}</td>
+        <td>${esc(l.type)}</td>
         <td style="font-size:.76rem">${fmtISO(l.startDate)} → ${fmtISO(l.endDate)}</td>
         <td>${l.days}</td>
         <td>${decBadge}</td>
-        <td style="font-size:.76rem;color:var(--text2)">${note}</td>
+        <td style="font-size:.76rem;color:var(--text2)">${esc(note)}</td>
         <td style="font-size:.74rem;color:var(--text3)">${l.updatedAt?fmtDT(l.updatedAt):(l.appliedAt?fmtDT(l.appliedAt):'—')}</td>
       </tr>`;
     }).join('');
@@ -1883,16 +1929,16 @@ class App{
         :'<span class="stage-badge stage-rej">✗ Rejected</span>';
       const notes=[l.supervisorNote,l.finalApproverNote].filter(n=>n).join(' · ')||'—';
       return`<tr>
-        <td><strong>${l.name}</strong><div style="font-size:.68rem;color:var(--text3)">${l.staffId}</div></td>
-        <td style="font-size:.76rem">${l.unit}</td>
-        <td>${l.type}</td>
+        <td><strong>${esc(l.name)}</strong><div style="font-size:.68rem;color:var(--text3)">${l.staffId}</div></td>
+        <td style="font-size:.76rem">${esc(l.unit)}</td>
+        <td>${esc(l.type)}</td>
         <td style="font-size:.76rem">${fmtISO(l.startDate)}</td>
         <td style="font-size:.76rem">${fmtISO(l.endDate)}</td>
         <td>${l.days}</td>
-        <td style="font-size:.74rem">${supName}<div style="font-size:.66rem">${l.supervisorStatus==='N/A'?'Skipped':l.supervisorStatus}</div></td>
-        <td style="font-size:.74rem">${finalName}<div style="font-size:.66rem">${l.finalApproverStatus||'—'}</div></td>
+        <td style="font-size:.74rem">${esc(supName)}<div style="font-size:.66rem">${l.supervisorStatus==='N/A'?'Skipped':l.supervisorStatus}</div></td>
+        <td style="font-size:.74rem">${esc(finalName)}<div style="font-size:.66rem">${l.finalApproverStatus||'—'}</div></td>
         <td>${statusBadge}</td>
-        <td style="font-size:.74rem;color:var(--text2);max-width:120px">${notes}</td>
+        <td style="font-size:.74rem;color:var(--text2);max-width:120px">${esc(notes)}</td>
         <td style="font-size:.72rem;color:var(--text3)">${l.updatedAt?fmtDT(l.updatedAt):(l.appliedAt?fmtDT(l.appliedAt):'—')}</td>
       </tr>`;
     }).join('');
@@ -1909,7 +1955,7 @@ class App{
       const supName=this.staff[l.supervisorId]?.name||l.supervisorId||'';
       const finalName=this.staff[l.finalApproverId]?.name||l.finalApproverId||'';
       const notes=[l.supervisorNote,l.finalApproverNote].filter(n=>n).join(' | ')||'';
-      csv+=`"${l.staffId}","${l.name}","${l.unit}","${l.type}","${l.startDate}","${l.endDate}","${l.days}","${supName}","${l.supervisorStatus}","${finalName}","${l.finalApproverStatus||''}","${l.status}","${notes}","${l.updatedAt||l.appliedAt||''}"\n`;
+      csv+=`"${l.staffId}","${l.name}","${l.unit}","${l.type}","${l.startDate}","${l.endDate}","${l.days}","${esc(supName)}","${l.supervisorStatus}","${esc(finalName)}","${l.finalApproverStatus||''}","${l.status}","${notes}","${l.updatedAt||l.appliedAt||''}"\n`;
     });
     this._dl(csv,'THP_Leave_Register_'+Date.now()+'.csv','text/csv');
   }
@@ -1922,14 +1968,14 @@ class App{
     const finalName=this.staff[lv.finalApproverId]?.name||'—';
     const _bs=(s)=>s==='Approved'?'stage-ok':s==='Rejected'?'stage-rej':s==='N/A'?'stage-ok':'stage-pend';
     $('lm-title').textContent=(isFinalApprover?'✅ Final Approval — ':'👤 Supervisor Review — ')+lv.name;
-    let infoHTML=`<strong>Type:</strong> ${lv.type} &nbsp; <strong>Days:</strong> ${lv.days}<br>
+    let infoHTML=`<strong>Type:</strong> ${esc(lv.type)} &nbsp; <strong>Days:</strong> ${lv.days}<br>
       <strong>Dates:</strong> ${fmtISO(lv.startDate)} → ${fmtISO(lv.endDate)}<br>
-      <strong>Reason:</strong> ${lv.reason||'—'}<br>`;
-    if(lv.compRef)infoHTML+=`<strong>Compensatory Dates Worked:</strong> ${lv.compRef}<br>`;
+      <strong>Reason:</strong> ${esc(lv.reason||'—')}<br>`;
+    if(lv.compRef)infoHTML+=`<strong>Compensatory Dates Worked:</strong> ${esc(lv.compRef)}<br>`;
     if(lv.sickNote)infoHTML+=`<strong>Medical Doc:</strong> ${this._renderSickNoteLink(lv.sickNote)}<br>`;
-    if(lv.handoverNote)infoHTML+=`<strong>Handover Note:</strong> <span style="color:var(--text)">${lv.handoverNote}</span> <button class="bsm bsm-navy" style="margin-left:6px;font-size:.7rem" onclick="APP._dlHandover('${id}')">⬇ Download</button><br>`;
-    infoHTML+=`<strong>Supervisor (${supName}):</strong> <span class="stage-badge ${_bs(lv.supervisorStatus)}">${lv.supervisorStatus}</span><br>
-      <strong>Final (${finalName}):</strong> <span class="stage-badge ${_bs(lv.finalApproverStatus||lv.hrStatus)}">${lv.finalApproverStatus||lv.hrStatus||'Pending'}</span>`;
+    if(lv.handoverNote)infoHTML+=`<strong>Handover Note:</strong> <span style="color:var(--text)">${esc(lv.handoverNote)}</span> <button class="bsm bsm-navy" style="margin-left:6px;font-size:.7rem" onclick="APP._dlHandover('${id}')">⬇ Download</button><br>`;
+    infoHTML+=`<strong>Supervisor (${esc(supName)}):</strong> <span class="stage-badge ${_bs(lv.supervisorStatus)}">${lv.supervisorStatus}</span><br>
+      <strong>Final (${esc(finalName)}):</strong> <span class="stage-badge ${_bs(lv.finalApproverStatus||lv.hrStatus)}">${lv.finalApproverStatus||lv.hrStatus||'Pending'}</span>`;
     $('lm-info').innerHTML=infoHTML;
     $('lm-note').value='';$('lm-id').value=id;$('leave-modal').classList.add('open');
   }
@@ -1989,7 +2035,7 @@ class App{
     this._updateSortHeaders('ad-table',this._sort.ad);
     const body=$('ad-body');
     if(!recs.length){body.innerHTML='<tr><td colspan="8"><div class="empty"><div class="empty-ico">📭</div>No records</div></td></tr>';return;}
-    body.innerHTML=recs.map(r=>`<tr><td>${fmtD(r.date||r.in)}</td><td><strong>${r.name}</strong></td><td>${r.unit}</td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'<span style="color:var(--teal)">Active</span>'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td><td><button class="bsm" style="background:rgba(239,68,68,.15);color:#ef4444;border:1px solid rgba(239,68,68,.25)" onclick="APP.deleteRecord('${r.id}','${r.in}')">🗑</button></td></tr>`).join('');
+    body.innerHTML=recs.map(r=>`<tr><td>${fmtD(r.date||r.in)}</td><td><strong>${esc(r.name)}</strong></td><td>${esc(r.unit)}</td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'<span style="color:var(--teal)">Active</span>'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td><td><button class="bsm" style="background:rgba(239,68,68,.15);color:#ef4444;border:1px solid rgba(239,68,68,.25)" onclick="APP.deleteRecord('${r.id}','${r.in}')">🗑</button></td></tr>`).join('');
   }
   setAdFilter(key,val,el){this._adFilter[key]=val;el.closest('.filter-chips').querySelectorAll('.chip').forEach(c=>c.classList.remove('active'));el.classList.add('active');this.renderAdmin();}
   clearAdFilters(){this._adFilter={status:''};if($('ad-srch'))$('ad-srch').value='';if($('ad-mth'))$('ad-mth').value='';if($('ad-unit'))$('ad-unit').value='';document.querySelectorAll('#a-recs .chip').forEach(c=>c.classList.remove('active'));document.querySelector('#a-recs .chip-all')?.classList.add('active');this.renderAdmin();}
@@ -2063,7 +2109,7 @@ class App{
     if(!ent.length){grid.innerHTML='<div class="empty"><div class="empty-ico">👥</div>No staff</div>';return;}
     grid.innerHTML=ent.map(([id,s])=>{
       const col=s.color||avColor(s.name);
-      return`<div class="scard"${s.active===false?' style="opacity:.55"':''}><div class="scard-top"><div class="av" style="background:${col}">${ini(s.name)}</div><div class="s-info"><div class="s-name">${s.name}</div><div class="s-id">${id}</div></div></div><div class="s-meta"><span class="s-unit">${s.unit||'—'}</span><span class="s-role-badge role-${s.role||'staff'}">${roleLabel(s.role)}</span></div><div class="scard-btns"><button class="btn-edit" onclick="APP.openEdit('${id}')">✏ Edit</button><button class="btn-edit" style="background:rgba(245,166,35,.1);border-color:rgba(245,166,35,.2);color:var(--gold)" onclick="APP.adminResetPass('${id}')">🔑 Reset</button><button class="btn-edit" style="background:${s.active===false?'rgba(22,163,74,.12);color:#16a34a':'rgba(100,116,139,.12);color:var(--text2)'}" onclick="APP.toggleStaffActive('${id}')">${s.active===false?'↩ Reactivate':'⏸ Deactivate'}</button><button class="btn-del" onclick="APP.delStaff('${id}')">🗑</button></div></div>`;
+      return`<div class="scard"${s.active===false?' style="opacity:.55"':''}><div class="scard-top"><div class="av" style="background:${col}">${ini(s.name)}</div><div class="s-info"><div class="s-name">${esc(s.name)}</div><div class="s-id">${id}</div></div></div><div class="s-meta"><span class="s-unit">${esc(s.unit||'—')}</span><span class="s-role-badge role-${s.role||'staff'}">${roleLabel(s.role)}</span></div><div class="scard-btns"><button class="btn-edit" onclick="APP.openEdit('${id}')">✏ Edit</button><button class="btn-edit" style="background:rgba(245,166,35,.1);border-color:rgba(245,166,35,.2);color:var(--gold)" onclick="APP.adminResetPass('${id}')">🔑 Reset</button><button class="btn-edit" style="background:${s.active===false?'rgba(22,163,74,.12);color:#16a34a':'rgba(100,116,139,.12);color:var(--text2)'}" onclick="APP.toggleStaffActive('${id}')">${s.active===false?'↩ Reactivate':'⏸ Deactivate'}</button><button class="btn-del" onclick="APP.delStaff('${id}')">🗑</button></div></div>`;
     }).join('');
   }
   async addStaff(){
@@ -2103,7 +2149,7 @@ class App{
   _populateSupervisorDropdown(){
     const sel=$('ns-supervisor');if(!sel)return;
     const managers=Object.entries(this.staff).filter(([,s])=>s.role==='manager'||s.role==='country_leader');
-    sel.innerHTML='<option value="">-- None --</option>'+managers.map(([id,s])=>`<option value="${id}">${s.name}</option>`).join('');
+    sel.innerHTML='<option value="">-- None --</option>'+managers.map(([id,s])=>`<option value="${id}">${esc(s.name)}</option>`).join('');
   }
   async delStaff(id){
     if(!confirm('Remove '+this.staff[id]?.name+'?'))return;
@@ -2224,7 +2270,7 @@ class App{
       const early=recs.filter(r=>r.status.includes('Early')).length,avg=recs.length?fx(hrs/recs.length):'0.00';
       const rate=recs.length?Math.min(100,Math.round((hrs/(recs.length*8))*100)):0;
       const col=s.color||avColor(s.name);
-      return`<tr><td style="color:var(--text2);font-size:.74rem">${id}</td><td><div style="display:flex;align-items:center;gap:7px"><div class="av av-sm" style="background:${col}">${ini(s.name)}</div><strong>${s.name}</strong></div></td><td>${s.unit}</td><td><span class="s-role-badge role-${s.role||'staff'}">${roleLabel(s.role)}</span></td><td>${recs.length}</td><td>${fx(hrs)}</td><td>${avg}</td><td>${early>0?`<span style="color:var(--gold)">${early}</span>`:early}</td><td><div style="display:flex;align-items:center;gap:6px"><div style="flex:1;height:5px;background:var(--surf2);border-radius:3px"><div style="width:${rate}%;height:100%;background:var(--green);border-radius:3px"></div></div><span style="font-size:.7rem">${rate}%</span></div></td></tr>`;
+      return`<tr><td style="color:var(--text2);font-size:.74rem">${id}</td><td><div style="display:flex;align-items:center;gap:7px"><div class="av av-sm" style="background:${col}">${ini(s.name)}</div><strong>${esc(s.name)}</strong></div></td><td>${esc(s.unit)}</td><td><span class="s-role-badge role-${s.role||'staff'}">${roleLabel(s.role)}</span></td><td>${recs.length}</td><td>${fx(hrs)}</td><td>${avg}</td><td>${early>0?`<span style="color:var(--gold)">${early}</span>`:early}</td><td><div style="display:flex;align-items:center;gap:6px"><div style="flex:1;height:5px;background:var(--surf2);border-radius:3px"><div style="width:${rate}%;height:100%;background:var(--green);border-radius:3px"></div></div><span style="font-size:.7rem">${rate}%</span></div></td></tr>`;
     }).join('');
   }
 
@@ -2278,7 +2324,7 @@ class App{
       if(q)rows=rows.filter(l=>(l.name||'').toLowerCase().includes(q)||(l.staffId||'').toLowerCase().includes(q));
       if(!rows.length)return none(9);
       rows.sort((a,b)=>String(b.startDate).localeCompare(String(a.startDate)));
-      body.innerHTML=rows.map(l=>`<tr><td><strong>${l.name}</strong></td><td>${l.unit||''}</td><td>${l.type}</td>
+      body.innerHTML=rows.map(l=>`<tr><td><strong>${esc(l.name)}</strong></td><td>${esc(l.unit||'')}</td><td>${esc(l.type)}</td>
         <td>${fmtISO(l.startDate)}</td><td>${fmtISO(l.endDate)}</td><td>${l.days}</td>
         <td style="font-size:.74rem">${l.supervisorStatus||''}</td><td style="font-size:.74rem">${l.finalApproverStatus||l.hrStatus||''}</td>
         <td>${_bdg(l.status)}</td></tr>`).join('');
@@ -2289,18 +2335,18 @@ class App{
       const rows=staffList.map(([i,st])=>({i,st,f:this._contractFlag(st.contractEnd)}))
         .sort((a,b)=>(a.f.days??99999)-(b.f.days??99999));
       if(!rows.length)return none(6);
-      body.innerHTML=rows.map(r=>`<tr><td><strong>${r.st.name}</strong><br><span style="font-size:.7rem;color:var(--text3)">${r.i}</span></td>
-        <td>${r.st.unit||'—'}</td><td>${r.st.contractStart?fmtISO(r.st.contractStart):'—'}</td>
+      body.innerHTML=rows.map(r=>`<tr><td><strong>${esc(r.st.name)}</strong><br><span style="font-size:.7rem;color:var(--text3)">${r.i}</span></td>
+        <td>${esc(r.st.unit||'—')}</td><td>${r.st.contractStart?fmtISO(r.st.contractStart):'—'}</td>
         <td>${r.st.contractEnd?fmtISO(r.st.contractEnd):'—'}</td><td>${r.f.days??'—'}</td>
-        <td><span class="c-flag ${r.f.cls}">${r.f.label}</span></td></tr>`).join('');
+        <td><span class="c-flag ${r.f.cls}">${esc(r.f.label)}</span></td></tr>`).join('');
       return;
     }
     if(type==='staffdir'){
       H(['Staff ID','Name','Unit','Role','Email','Phone','Supervisor']);
       if(!staffList.length)return none(7);
-      body.innerHTML=staffList.map(([i,st])=>`<tr><td style="font-size:.76rem">${i}</td><td><strong>${st.name}</strong></td>
-        <td>${st.unit||'—'}</td><td>${roleLabel(st.role)}</td><td style="font-size:.74rem">${st.email||'—'}</td>
-        <td style="font-size:.74rem">${st.phone||'—'}</td><td style="font-size:.74rem">${this._sName(st.supervisor)||'—'}</td></tr>`).join('');
+      body.innerHTML=staffList.map(([i,st])=>`<tr><td style="font-size:.76rem">${i}</td><td><strong>${esc(st.name)}</strong></td>
+        <td>${esc(st.unit||'—')}</td><td>${roleLabel(st.role)}</td><td style="font-size:.74rem">${esc(st.email||'—')}</td>
+        <td style="font-size:.74rem">${esc(st.phone||'—')}</td><td style="font-size:.74rem">${this._sName(st.supervisor)||'—'}</td></tr>`).join('');
       return;
     }
     if(type==='hrfiles'){
@@ -2311,7 +2357,7 @@ class App{
         const f=fm[i]||{};const n=[f.dob,f.phone,f.next_of_kin,f.ssnit_number].filter(v=>v&&String(v).trim()).length;
         const flag=!fm[i]?'<span class="c-flag none">No file</span>':n>=4?'<span class="c-flag green">Complete</span>':n>=2?'<span class="c-flag amber">Partial ('+n+'/4)</span>':'<span class="c-flag red">Started</span>';
         const tick=v=>v&&String(v).trim()?'✓':'—';
-        return `<tr><td><strong>${st.name}</strong></td><td>${st.unit||'—'}</td><td>${tick(f.dob)}</td>
+        return `<tr><td><strong>${esc(st.name)}</strong></td><td>${esc(st.unit||'—')}</td><td>${tick(f.dob)}</td>
           <td>${tick(f.phone)}</td><td>${tick(f.next_of_kin)}</td><td>${tick(f.ssnit_number)}</td><td>${flag}</td></tr>`;}).join('');
       return;
     }
@@ -2324,7 +2370,7 @@ class App{
       body.innerHTML=f.map(r=>{
         const exp=r.expiry_date?String(r.expiry_date).slice(0,10):'';
         const st=exp?(exp<today?'<span class="c-flag red">Expired</span>':'<span class="c-flag green">Valid</span>'):'<span class="c-flag none">—</span>';
-        return `<tr><td><strong>${this._sName(r.staff_id)}</strong></td><td>${r.course||''}</td><td>${r.provider||'—'}</td>
+        return `<tr><td><strong>${esc(this._sName(r.staff_id))}</strong></td><td>${esc(r.course||'')}</td><td>${esc(r.provider||'—')}</td>
           <td>${r.completed_date?String(r.completed_date).slice(0,10):'—'}</td><td>${exp||'—'}</td><td>${st}</td></tr>`;}).join('');
       return;
     }
@@ -2334,7 +2380,7 @@ class App{
       const f=q?rows.filter(r=>(this._sName(r.staff_id)||'').toLowerCase().includes(q)):rows;
       if(!f.length)return none(7);
       body.innerHTML=f.map(r=>{const sc=(+r.final_score||0);
-        return `<tr><td><strong>${this._sName(r.staff_id)}</strong></td><td>${r.period||'—'}</td><td>${r.review_type||''}</td>
+        return `<tr><td><strong>${esc(this._sName(r.staff_id))}</strong></td><td>${esc(r.period||'—')}</td><td>${esc(r.review_type||'')}</td>
           <td style="font-size:.76rem">${this._sName(r.line_manager)||'—'}</td><td><strong>${sc.toFixed(2)}</strong>/5</td>
           <td>${this._ratingWord(sc)}</td><td><span class="c-flag ${r.status==='Closed'||r.status==='Acknowledged'?'green':'amber'}">${r.status||'Draft'}</span></td></tr>`;}).join('');
       return;
@@ -2346,8 +2392,8 @@ class App{
       const rows=await API._get('recruitment_applicants','order=applied_date.desc.nullslast&limit=400')||[];
       const f=q?rows.filter(r=>(r.name||'').toLowerCase().includes(q)):rows;
       if(!f.length)return none(6);
-      body.innerHTML=f.map(r=>`<tr><td><strong>${r.name}</strong></td><td>${vm[r.vacancy_id]||'—'}</td>
-        <td style="font-size:.74rem">${r.email||''}<br>${r.phone||''}</td><td>${this._rcStageFlag(r.stage)}</td>
+      body.innerHTML=f.map(r=>`<tr><td><strong>${esc(r.name)}</strong></td><td>${vm[r.vacancy_id]||'—'}</td>
+        <td style="font-size:.74rem">${esc(r.email||'')}<br>${esc(r.phone||'')}</td><td>${this._rcStageFlag(r.stage)}</td>
         <td>${this._stars(r.rating)}</td><td style="font-size:.76rem">${r.applied_date?String(r.applied_date).slice(0,10):'—'}</td></tr>`).join('');
       return;
     }
@@ -2370,10 +2416,10 @@ class App{
         if(leaveOnDate(this.leave,sid,d.toISOString().slice(0,10)))onl++;
         else if(this.records.some(r=>r.id===sid&&fmtD(r.date||r.in)===ds))pres++;});
       const cf=this._contractFlag(st.contractEnd);
-      const row=(k,v)=>`<tr><td style="color:var(--text2)">${k}</td><td>${v||'—'}</td></tr>`;
+      const row=(k,v)=>`<tr><td style="color:var(--text2)">${esc(k)}</td><td>${v&&v.html?v.html:esc(v||'—')}</td></tr>`;
       const sec=t=>`<tr><td colspan="2" style="background:var(--surf2);font-weight:700;color:var(--teal);font-size:.76rem;letter-spacing:.4px">${t}</td></tr>`;
       let h=sec('EMPLOYMENT')
-        +row('Employee ID',sid)+row('Name','<strong>'+st.name+'</strong>')
+        +row('Employee ID',sid)+row('Name',{html:'<strong>'+esc(st.name)+'</strong>'})
         +row('Department / Unit',st.unit)+row('Position',st.position)
         +row('Employment Type',st.employmentType||'Staff')
         +row('Date Joined',st.dateJoined?fmtISO(st.dateJoined):'')
@@ -2382,7 +2428,7 @@ class App{
       h+=sec('CONTRACT &amp; PROBATION')
         +row('Contract Start',st.contractStart?fmtISO(st.contractStart):'')
         +row('Contract End',st.contractEnd?fmtISO(st.contractEnd):'')
-        +row('Contract Status','<span class="c-flag '+cf.cls+'">'+cf.label+'</span>')
+        +row('Contract Status',{html:'<span class="c-flag '+cf.cls+'">'+esc(cf.label)+'</span>'})
         +row('Probation Status',f.probation_status||'N/A')
         +row('Probation Ends',f.probation_end?fmtISO(f.probation_end):'')
         +row('Date Confirmed',f.confirmed_date?fmtISO(f.confirmed_date):'');
@@ -2394,7 +2440,7 @@ class App{
         +row('Next of Kin',(f.next_of_kin||'')+(f.next_of_kin_phone?' · '+f.next_of_kin_phone:''))
         +row('SSNIT Number',f.ssnit_number)+row('Qualifications',f.qualifications);
       h+=sec('ATTENDANCE (selected period)')
-        +row('Working Days',days.length)+row('Days Present','<strong>'+pres+'</strong>')
+        +row('Working Days',days.length)+row('Days Present',{html:'<strong>'+pres+'</strong>'})
         +row('Days On Leave',onl)+row('Days Absent',Math.max(0,days.length-pres-onl));
       h+=sec('LEAVE HISTORY')
         +(lv.length?lv.map(l=>row(l.type,fmtISO(l.startDate)+' → '+fmtISO(l.endDate)+' · '+l.days+'d · '+l.status)).join(''):row('','No leave recorded'));
@@ -2455,7 +2501,7 @@ class App{
     if(isHR){
       let recs=this._mgrRepFilter(this.records.slice());
       hdr.innerHTML='<th>Date</th><th>Staff ID</th><th>Name</th><th>Unit</th><th>Clock In</th><th>Clock Out</th><th>Hours</th><th>Status</th>';
-      let rows=recs.length?recs.slice().reverse().map(r=>`<tr><td>${fmtD(r.date||r.in)}</td><td style="color:var(--text2);font-size:.76rem">${r.id}</td><td><strong>${r.name}</strong></td><td>${r.unit}</td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'Active'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td></tr>`).join(''):'<tr><td colspan="8"><div class="empty"><div class="empty-ico">📭</div>No records</div></td></tr>';
+      let rows=recs.length?recs.slice().reverse().map(r=>`<tr><td>${fmtD(r.date||r.in)}</td><td style="color:var(--text2);font-size:.76rem">${r.id}</td><td><strong>${esc(r.name)}</strong></td><td>${esc(r.unit)}</td><td>${fmtT(r.in)}</td><td>${r.out?fmtT(r.out):'Active'}</td><td>${r.hours||'--'}</td><td>${this._bdg(r.status)}</td></tr>`).join(''):'<tr><td colspan="8"><div class="empty"><div class="empty-ico">📭</div>No records</div></td></tr>';
 
       // Add holiday section for HR report
       const allDays=this._mgrRepDays();
@@ -2478,7 +2524,7 @@ class App{
           const supName=this.staff[l.supervisorId]?.name||'—';
           const faBdg=l.status==='Approved'?'<span class="stage-badge stage-ok">✓ Approved</span>':'<span class="stage-badge stage-pend">⏳ Pending</span>';
           const attach=l.sickNote?this._renderSickNoteLink(l.sickNote):'—';
-          rows+=`<tr><td><strong>${l.name}</strong></td><td style="font-size:.76rem">${l.unit}</td><td>${l.type}</td><td style="font-size:.76rem">${fmtISO(l.startDate)} → ${fmtISO(l.endDate)}</td><td>${l.days}</td><td style="font-size:.76rem">${supName}</td><td>${faBdg}</td><td>${attach}</td></tr>`;
+          rows+=`<tr><td><strong>${esc(l.name)}</strong></td><td style="font-size:.76rem">${esc(l.unit)}</td><td>${esc(l.type)}</td><td style="font-size:.76rem">${fmtISO(l.startDate)} → ${fmtISO(l.endDate)}</td><td>${l.days}</td><td style="font-size:.76rem">${esc(supName)}</td><td>${faBdg}</td><td>${attach}</td></tr>`;
         });
       }
       body.innerHTML=rows;
@@ -2503,7 +2549,7 @@ class App{
           });
           return{id,name:s.name,unit:s.unit,present,leave,absent};
         }).sort((a,b)=>b.present-a.present||a.name.localeCompare(b.name));
-        body.innerHTML=srows.length?srows.map(r=>`<tr><td style="color:var(--text2);font-size:.76rem">${r.id}</td><td><strong>${r.name}</strong></td><td>${r.unit}</td><td><span class="badge b-ok">${r.present}</span></td><td><span class="badge" style="background:rgba(99,102,241,.15);color:#4338ca">${r.leave}</span></td><td><span class="badge b-err">${r.absent}</span></td><td>${workDays.length}</td></tr>`).join(''):'<tr><td colspan="7"><div class="empty"><div class="empty-ico">📭</div>No data</div></td></tr>';
+        body.innerHTML=srows.length?srows.map(r=>`<tr><td style="color:var(--text2);font-size:.76rem">${r.id}</td><td><strong>${esc(r.name)}</strong></td><td>${esc(r.unit)}</td><td><span class="badge b-ok">${r.present}</span></td><td><span class="badge" style="background:rgba(99,102,241,.15);color:#4338ca">${r.leave}</span></td><td><span class="badge b-err">${r.absent}</span></td><td>${workDays.length}</td></tr>`).join(''):'<tr><td colspan="7"><div class="empty"><div class="empty-ico">📭</div>No data</div></td></tr>';
         return;
       }
       const rows=[];
@@ -2525,9 +2571,9 @@ class App{
       rows.sort((a,b)=>b.dt-a.dt);
       hdr.innerHTML='<th>Staff ID</th><th>Date</th><th>Name</th><th>Unit</th><th>Status</th>';
       body.innerHTML=rows.length?rows.map(r=>{
-        if(r.holiday)return`<tr style="background:rgba(245,166,35,.08)"><td style="color:var(--gold)">📅</td><td style="color:var(--gold);font-weight:600">${r.date}</td><td colspan="2" style="color:var(--gold);font-weight:600">${r.holidayName}</td><td><span class="badge" style="background:rgba(245,166,35,.15);color:#d97706">📅 Holiday</span></td></tr>`;
-        let badge;if(r.present)badge='<span class="badge b-ok">✓ Present</span>';else if(r.onLeave)badge=`<span class="badge" style="background:rgba(99,102,241,.15);color:#4338ca">🌴 ${r.onLeave.type}</span>`;else badge='<span class="badge b-err">✗ Absent</span>';
-        return`<tr><td style="color:var(--text2);font-size:.76rem">${r.id}</td><td>${r.date}</td><td><strong>${r.name}</strong></td><td>${r.unit}</td><td>${badge}</td></tr>`;
+        if(r.holiday)return`<tr style="background:rgba(245,166,35,.08)"><td style="color:var(--gold)">📅</td><td style="color:var(--gold);font-weight:600">${r.date}</td><td colspan="2" style="color:var(--gold);font-weight:600">${esc(r.holidayName)}</td><td><span class="badge" style="background:rgba(245,166,35,.15);color:#d97706">📅 Holiday</span></td></tr>`;
+        let badge;if(r.present)badge='<span class="badge b-ok">✓ Present</span>';else if(r.onLeave)badge=`<span class="badge" style="background:rgba(99,102,241,.15);color:#4338ca">🌴 ${esc(r.onLeave.type)}</span>`;else badge='<span class="badge b-err">✗ Absent</span>';
+        return`<tr><td style="color:var(--text2);font-size:.76rem">${r.id}</td><td>${r.date}</td><td><strong>${esc(r.name)}</strong></td><td>${esc(r.unit)}</td><td>${badge}</td></tr>`;
       }).join(''):'<tr><td colspan="5"><div class="empty"><div class="empty-ico">📭</div>No data</div></td></tr>';
     }
   }
@@ -2542,7 +2588,7 @@ class App{
       const leaveItems=this.leave.filter(l=>l.status==='Approved'||l.status==='Pending');
       leaveItems.slice().reverse().forEach(l=>{
         const supName=this.staff[l.supervisorId]?.name||'';
-        csv+=`"${l.staffId}","${l.name}","${l.unit}","${l.type}","${l.startDate}","${l.endDate}","${l.days}","${supName}","${l.status}","${l.sickNote||''}"\n`;
+        csv+=`"${l.staffId}","${l.name}","${l.unit}","${l.type}","${l.startDate}","${l.endDate}","${l.days}","${esc(supName)}","${l.status}","${l.sickNote||''}"\n`;
       });
       this._dl(csv,'THP_HR_Report_'+Date.now()+'.csv','text/csv');
     }
@@ -2637,7 +2683,7 @@ class App{
     </div>
     <div class="rpt-meta">
       <strong>Generated:</strong> ${dateStr} at ${timeStr}<br>
-      <strong>By:</strong> ${generatedBy}<br>
+      <strong>By:</strong> ${esc(generatedBy)}<br>
       <strong>Report ID:</strong> RPT-${Date.now().toString(36).toUpperCase()}${filterNote}
     </div>
   </div>
@@ -2651,7 +2697,7 @@ class App{
     .replace(/style="background:rgba\(99,102,241,\.15\);color:#4338ca"/g,'class="b-leave"')
   }
   <div class="sig-block">
-    <div class="sig-line"><strong>Prepared by:</strong>${generatedBy}</div>
+    <div class="sig-line"><strong>Prepared by:</strong>${esc(generatedBy)}</div>
     <div class="sig-line"><strong>Reviewed by:</strong>______________________</div>
     <div class="sig-line"><strong>Date:</strong>${dateStr}</div>
   </div>
@@ -2724,10 +2770,10 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       const fileName=parts[0];
       const url=parts[1];
       if(url&&url.startsWith('http')){
-        return `<a href="${url}" target="_blank" rel="noopener" style="color:var(--teal);text-decoration:underline;font-size:.8rem">📎 ${fileName} ↗</a>`;
+        return `<a href="${esc(url)}" target="_blank" rel="noopener" style="color:var(--teal);text-decoration:underline;font-size:.8rem">📎 ${esc(fileName)} ↗</a>`;
       }
     }
-    return `<span style="color:var(--teal);font-size:.8rem">📎 ${sickNote}</span>`;
+    return `<span style="color:var(--teal);font-size:.8rem">📎 ${esc(sickNote)}</span>`;
   }
 
   /* ═══════════════════════════════════════════
@@ -2791,7 +2837,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
         ?`<button class="bsm" style="background:rgba(59,130,246,.1);color:var(--blue);border:1px solid rgba(59,130,246,.2)" onclick="APP.editHoliday('${r.id}')">✏</button>
            <button class="bsm" style="background:rgba(239,68,68,.1);color:#ef4444;border:1px solid rgba(239,68,68,.2)" onclick="APP.removeHoliday('${r.id}')">🗑</button>`
         :'<span style="color:var(--text3);font-size:.7rem">System</span>';
-      return`<tr style="${rowStyle}"><td style="font-size:.76rem">${dateDisplay}<div style="font-size:.66rem;color:var(--text3)">${dayName}</div></td><td><strong>${r.name}</strong></td><td>${typeBadge(r.type)}</td><td style="font-size:.72rem;color:var(--text2)">${r.recurring==='yes'?'Every year':year+' only'}</td><td>${actions}</td></tr>`;
+      return`<tr style="${rowStyle}"><td style="font-size:.76rem">${dateDisplay}<div style="font-size:.66rem;color:var(--text3)">${dayName}</div></td><td><strong>${esc(r.name)}</strong></td><td>${typeBadge(r.type)}</td><td style="font-size:.72rem;color:var(--text2)">${r.recurring==='yes'?'Every year':year+' only'}</td><td>${actions}</td></tr>`;
     }).join('');
   }
 
@@ -2908,8 +2954,8 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     body.innerHTML=list.map(([id,s])=>{
       const f=fileMap[id];const st=statOf([id,s]);
       const badge=st==='Complete'?'<span class="c-flag green">✓ Complete</span>':st==='Partial'?'<span class="c-flag amber">◐ Partial</span>':st==='Started'?'<span class="c-flag red">◌ Started</span>':'<span class="c-flag none">No file</span>';
-      return `<tr><td><strong>${s.name}</strong><br><span style="font-size:.72rem;color:var(--text3)">${id}</span></td>`+
-        `<td style="font-size:.8rem">${s.unit||'—'}</td>`+
+      return `<tr><td><strong>${esc(s.name)}</strong><br><span style="font-size:.72rem;color:var(--text3)">${id}</span></td>`+
+        `<td style="font-size:.8rem">${esc(s.unit||'—')}</td>`+
         `<td style="font-size:.8rem">${f?.phone||s.phone||'—'}</td>`+
         `<td>${badge}</td>`+
         `<td><button class="bsm bsm-navy" onclick="APP.openHRFileModal('${id}')">🗂 Open</button></td></tr>`;
@@ -2930,7 +2976,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       .filter(([i2,s2])=>(s2.role==='manager'||s2.role==='country_leader')&&i2!==id)
       .sort((a,b)=>a[1].name.localeCompare(b[1].name));
     $('hf-manager').innerHTML='<option value="">— Not set —</option>'
-      +mgrs.map(([i2,s2])=>`<option value="${i2}" ${st.supervisor===i2?'selected':''}>${s2.name}</option>`).join('');
+      +mgrs.map(([i2,s2])=>`<option value="${i2}" ${st.supervisor===i2?'selected':''}>${esc(s2.name)}</option>`).join('');
     const f=await API.getHRFile(id)||{};
     $('hf-probst').value=f.probation_status||'N/A';
     $('hf-probend').value=f.probation_end?String(f.probation_end).slice(0,10):'';
@@ -2957,7 +3003,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
   }
   _renderHRDocs(docs){
     $('hf-docs').innerHTML=docs.length
-      ? docs.map((d,i)=>`<span class="hr-doc-chip">📎 <a href="${d.url}" target="_blank">${d.name}</a> <a href="#" onclick="APP.removeHRDoc(${i});return false" style="color:var(--red)">✕</a></span>`).join('')
+      ? docs.map((d,i)=>`<span class="hr-doc-chip">📎 <a href="${esc(d.url)}" target="_blank">${esc(d.name)}</a> <a href="#" onclick="APP.removeHRDoc(${i});return false" style="color:var(--red)">✕</a></span>`).join('')
       : '<span style="font-size:.76rem;color:var(--text3)">No documents uploaded yet.</span>';
   }
   removeHRDoc(i){
@@ -3094,7 +3140,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     body.innerHTML='<tr><td colspan="4" style="color:var(--text3)">Loading…</td></tr>';
     const p=await this._fetchPriv();
     const list=Object.entries(this.staff).filter(([i,s])=>s.role!=='admin').sort((a,b)=>a[1].name.localeCompare(b[1].name));
-    body.innerHTML=list.map(([i,s])=>`<tr><td><strong>${s.name}</strong><br><span style="font-size:.72rem;color:var(--text3)">${i} · ${s.role}</span></td>
+    body.innerHTML=list.map(([i,s])=>`<tr><td><strong>${esc(s.name)}</strong><br><span style="font-size:.72rem;color:var(--text3)">${i} · ${s.role}</span></td>
       <td style="text-align:center"><input type="checkbox" class="pv-hr" value="${i}" ${p.hr.includes(i)?'checked':''}></td>
       <td style="text-align:center"><input type="checkbox" class="pv-cases" value="${i}" ${p.cases.includes(i)?'checked':''}></td>
       <td style="text-align:center"><input type="checkbox" class="pv-pay" value="${i}" ${p.payroll.includes(i)?'checked':''}></td></tr>`).join('');
@@ -3126,7 +3172,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       @media print{.no-print{display:none}}
     </style></head><body>
     <h1>The Hunger Project — Ghana · ${title}</h1>
-    <div class="meta">Generated ${new Date().toLocaleString('en-GB')} · by ${this.user.name}</div>
+    <div class="meta">Generated ${new Date().toLocaleString('en-GB')} · by ${esc(this.user.name)}</div>
     ${tbl.outerHTML}
     <div class="no-print" style="margin-top:14px"><button onclick="window.print()" style="padding:8px 20px;background:#2D3592;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:600">🖨 Print</button>
     <button onclick="window.close()" style="padding:8px 20px;background:#ef4444;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:600;margin-left:8px">✕ Close</button></div>
@@ -3138,7 +3184,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
      HR PHASE 2 — standalone modules
   ═══════════════════════════════════════════ */
   _uid(p){return p+Date.now().toString(36)+Math.random().toString(36).slice(2,6);}
-  _popStaffSel(elId,val){const el=$(elId);if(!el)return;el.innerHTML=Object.entries(this.staff).filter(([i,s])=>s.role!=='admin').sort((a,b)=>a[1].name.localeCompare(b[1].name)).map(([i,s])=>`<option value="${i}"${i===val?' selected':''}>${s.name} (${i})</option>`).join('');}
+  _popStaffSel(elId,val){const el=$(elId);if(!el)return;el.innerHTML=Object.entries(this.staff).filter(([i,s])=>s.role!=='admin').sort((a,b)=>a[1].name.localeCompare(b[1].name)).map(([i,s])=>`<option value="${i}"${i===val?' selected':''}>${esc(s.name)} (${i})</option>`).join('');}
   _sName(id){return this.staff[id]?.name||id;}
 
   /* ── HR Dashboard analytics ── */
@@ -3150,7 +3196,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const stops=items.map(it=>{const a=acc;acc+=it.n/total*100;return `${it.color} ${a.toFixed(2)}% ${acc.toFixed(2)}%`;}).join(',');
     const legend=items.map(it=>`<div style="display:flex;align-items:center;gap:.45rem;margin-bottom:.38rem;font-size:.76rem">
       <span style="width:10px;height:10px;border-radius:3px;background:${it.color};flex:0 0 auto"></span>
-      <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${it.label}</span>
+      <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(it.label)}</span>
       <span style="color:var(--text3);font-variant-numeric:tabular-nums">${it.n} · ${Math.round(it.n/total*100)}%</span></div>`).join('');
     return `<div style="display:flex;gap:1.2rem;align-items:center;flex-wrap:wrap">
       <div style="width:148px;height:148px;border-radius:50%;background:conic-gradient(${stops});flex:0 0 auto;position:relative;box-shadow:0 2px 10px rgba(0,0,0,.08)">
@@ -3206,7 +3252,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
         const av=ph?`<img src="${ph}" style="width:56px;height:56px;border-radius:50%;object-fit:cover;border:2px solid ${x.today?'var(--gold,#F5A623)':'var(--border)'}">`
           :`<div style="width:56px;height:56px;border-radius:50%;background:${x.s.color||'#2D3592'};color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:1.2rem;border:2px solid ${x.today?'var(--gold,#F5A623)':'transparent'}">${(x.s.name||'?')[0]}</div>`;
         return`<div style="text-align:center;width:110px">${av.replace('style="','style="margin:0 auto;display:block;')}
-          <div style="font-size:.76rem;font-weight:600;margin-top:.3rem">${x.s.name.split(' ')[0]} ${x.today?'🎉':''}</div>
+          <div style="font-size:.76rem;font-weight:600;margin-top:.3rem">${esc(x.s.name.split(' ')[0])} ${x.today?'🎉':''}</div>
           <div style="font-size:.68rem;color:var(--text3)">${x.day} ${x.d.toLocaleString('en',{month:'short'})} · turns ${x.turns}</div></div>`;
       }).join(''):'<div style="color:var(--text3);font-size:.78rem">No birthdays this month (or no DOBs on file).</div>';
     }
@@ -3283,7 +3329,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     body.innerHTML=rows.map(r=>{
       const s=this.staff[r.id];
       const when=r.days===0?'<span class="c-flag green">🎉 Today!</span>':r.days<=14?`<span class="c-flag amber">${r.days}d</span>`:`<span class="c-flag none">${r.days}d</span>`;
-      return`<tr><td><strong>${s.name}</strong><br><span style="font-size:.72rem;color:var(--text3)">${r.id}</span></td><td style="font-size:.8rem">${s.unit||'—'}</td><td>${r.dob.getDate()} ${r.dob.toLocaleString('en',{month:'short'})}</td><td>${when}</td><td><button class="bsm bsm-navy" onclick="APP.editBirthday('${r.id}')">✏ Edit</button></td></tr>`;
+      return`<tr><td><strong>${esc(s.name)}</strong><br><span style="font-size:.72rem;color:var(--text3)">${r.id}</span></td><td style="font-size:.8rem">${esc(s.unit||'—')}</td><td>${r.dob.getDate()} ${r.dob.toLocaleString('en',{month:'short'})}</td><td>${when}</td><td><button class="bsm bsm-navy" onclick="APP.editBirthday('${r.id}')">✏ Edit</button></td></tr>`;
     }).join('');
   }
 
@@ -3294,7 +3340,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const rows=await API._get('announcements','order=created_at.desc&limit=50')||[];
     this._anns=rows;
     if(!rows.length){list.innerHTML='<div class="empty"><div class="empty-ico">📣</div>No announcements yet</div>';return;}
-    list.innerHTML=rows.map(a=>`<div class="ann-card"><h5>${a.title}</h5><div style="font-size:.8rem;white-space:pre-wrap">${a.body||''}</div><div class="ann-meta">${a.author||''} · ${String(a.created_at).slice(0,10)} <a href="#" onclick="APP.delAnnouncement('${a.id}','${p}');return false" style="color:var(--red);margin-left:.5rem">✕ delete</a></div></div>`).join('');
+    list.innerHTML=rows.map(a=>`<div class="ann-card"><h5>${esc(a.title)}</h5><div style="font-size:.8rem;white-space:pre-wrap">${esc(a.body||'')}</div><div class="ann-meta">${esc(a.author||'')} · ${String(a.created_at).slice(0,10)} <a href="#" onclick="APP.delAnnouncement('${a.id}','${p}');return false" style="color:var(--red);margin-left:.5rem">✕ delete</a></div></div>`).join('');
   }
   async postAnnouncement(p){
     const t=$(p+'ann-title').value.trim(),b=$(p+'ann-body').value.trim();
@@ -3345,8 +3391,8 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
             <option value="download" ${acc==='download'?'selected':''}>View &amp; Download</option>
             <option value="view" ${acc==='view'?'selected':''}>View Only</option></select>`
         : `<span class="c-flag ${acc==='view'?'amber':'green'}">${acc==='view'?'View only':'Download'}</span>`;
-      return `<tr><td><a href="${d.url}" target="_blank" style="color:var(--teal);font-weight:600">📎 ${d.name}</a></td>
-        <td style="font-size:.8rem">${d.category||'General'}</td>
+      return `<tr><td><a href="${esc(d.url)}" target="_blank" style="color:var(--teal);font-weight:600">📎 ${esc(d.name)}</a></td>
+        <td style="font-size:.8rem">${esc(d.category||'General')}</td>
         <td>${visCell}</td><td>${accCell}</td>
         <td style="font-size:.76rem">${String(d.created_at).slice(0,10)}<br><span style="color:var(--text3);font-size:.68rem">${d.uploaded_by||''}</span></td>
         <td>${isHR?`<button class="bsm" style="background:rgba(239,68,68,.12);color:var(--red)" onclick="APP.delOrgDoc('${d.id}')">🗑 Delete</button>`:''}</td></tr>`;
@@ -3424,9 +3470,9 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
   _docRow(d){
     const acc=d.access_level||'download';
     const btn=acc==='view'
-      ? `<a href="${d.url}" target="_blank" class="bsm" style="text-decoration:none;background:var(--surf2);color:var(--text2);border:1px solid var(--border)">👁 View</a>`
-      : `<a href="${d.url}" target="_blank" class="bsm bsm-navy" style="text-decoration:none">⬇ Download</a>`;
-    return `<tr><td style="font-weight:600">📎 ${d.name}</td><td style="font-size:.8rem">${d.category||'General'}</td><td style="font-size:.78rem">${String(d.created_at).slice(0,10)}</td><td>${btn}</td></tr>`;
+      ? `<a href="${esc(d.url)}" target="_blank" class="bsm" style="text-decoration:none;background:var(--surf2);color:var(--text2);border:1px solid var(--border)">👁 View</a>`
+      : `<a href="${esc(d.url)}" target="_blank" class="bsm bsm-navy" style="text-decoration:none">⬇ Download</a>`;
+    return `<tr><td style="font-weight:600">📎 ${esc(d.name)}</td><td style="font-size:.8rem">${esc(d.category||'General')}</td><td style="font-size:.78rem">${String(d.created_at).slice(0,10)}</td><td>${btn}</td></tr>`;
   }
   async renderStaffDocs(){
     const body=$('st-docs-body');if(!body)return;
@@ -3536,7 +3582,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     if(al){
       const anns=await API._get('announcements','order=created_at.desc&limit=5')||[];
       const seen=this._lastSeen('ann');
-      al.innerHTML=anns.length?anns.map(a=>`<div class="ann-card"><h5>${a.title}${String(a.created_at)>seen?'<span class="new-chip">NEW</span>':''}</h5><div style="font-size:.8rem;white-space:pre-wrap">${a.body||''}</div><div class="ann-meta">${a.author||''} · ${String(a.created_at).slice(0,10)}</div></div>`).join('')
+      al.innerHTML=anns.length?anns.map(a=>`<div class="ann-card"><h5>${esc(a.title)}${String(a.created_at)>seen?'<span class="new-chip">NEW</span>':''}</h5><div style="font-size:.8rem;white-space:pre-wrap">${esc(a.body||'')}</div><div class="ann-meta">${esc(a.author||'')} · ${String(a.created_at).slice(0,10)}</div></div>`).join('')
         :'<div style="color:var(--text3);font-size:.8rem">No announcements yet.</div>';
     }
     const fd=$('st-feed-docs');
@@ -3610,11 +3656,11 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     body.innerHTML=rows.map(r=>{
       const d=new Date(r.created_at);
       return `<tr class="au-row"><td style="white-space:nowrap">${d.toLocaleDateString('en-GB',{day:'2-digit',month:'short'})}<br><span style="font-size:.68rem;color:var(--text3)">${d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</span></td>
-        <td><strong>${r.actor_name||'—'}</strong></td>
-        <td>${r.action||''}</td>
-        <td><span class="c-flag ${cc[r.category]||'none'}">${r.category||'General'}</span></td>
-        <td>${r.target||'—'}</td>
-        <td style="color:var(--text2)">${r.detail||''}</td></tr>`;
+        <td><strong>${esc(r.actor_name||'—')}</strong></td>
+        <td>${esc(r.action||'')}</td>
+        <td><span class="c-flag ${cc[r.category]||'none'}">${esc(r.category||'General')}</span></td>
+        <td>${esc(r.target||'—')}</td>
+        <td style="color:var(--text2)">${esc(r.detail||'')}</td></tr>`;
     }).join('');
   }
   exportAudit(){
@@ -3754,7 +3800,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     // vacancy filter dropdown
     const fsel=$('m-rc-filter');
     const cur=fsel?.value||'';
-    if(fsel)fsel.innerHTML='<option value="">All Vacancies</option>'+vacs.map(v=>`<option value="${v.id}" ${v.id===cur?'selected':''}>${v.position}</option>`).join('');
+    if(fsel)fsel.innerHTML='<option value="">All Vacancies</option>'+vacs.map(v=>`<option value="${v.id}" ${v.id===cur?'selected':''}>${esc(v.position)}</option>`).join('');
     const fApps=cur?apps.filter(a=>a.vacancy_id===cur):apps;
     // pipeline counters
     const pipe=$('m-rc-pipe');
@@ -3769,8 +3815,8 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       const n=apps.filter(a=>a.vacancy_id===v.id).length;
       const closing=v.closing_date?String(v.closing_date).slice(0,10):'—';
       const late=v.closing_date&&String(v.closing_date).slice(0,10)<new Date().toISOString().slice(0,10)&&['Open','Interviewing'].includes(v.status);
-      return `<tr><td><strong>${v.position}</strong>${v.description?`<br><span style="font-size:.68rem;color:var(--text3)">${String(v.description).slice(0,60)}${v.description.length>60?'…':''}</span>`:''}</td>
-        <td style="font-size:.8rem">${v.unit||'—'}</td><td style="font-size:.78rem">${v.employ_type||'—'}</td>
+      return `<tr><td><strong>${esc(v.position)}</strong>${v.description?`<br><span style="font-size:.68rem;color:var(--text3)">${String(v.description).slice(0,60)}${v.description.length>60?'…':''}</span>`:''}</td>
+        <td style="font-size:.8rem">${esc(v.unit||'—')}</td><td style="font-size:.78rem">${esc(v.employ_type||'—')}</td>
         <td>${v.openings||1}</td><td>${this._rcVacFlag(v.status)}</td>
         <td style="font-size:.78rem">${closing}${late?' <span class="c-flag red">past</span>':''}</td>
         <td><strong>${n}</strong></td>
@@ -3779,9 +3825,9 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     // candidates
     if(ab)ab.innerHTML=fApps.length?fApps.map(a=>{
       const v=vmap[a.vacancy_id];
-      return `<tr><td><strong>${a.name}</strong></td>
+      return `<tr><td><strong>${esc(a.name)}</strong></td>
         <td style="font-size:.8rem">${v?v.position:'—'}</td>
-        <td style="font-size:.74rem">${a.email||''}${a.email&&a.phone?'<br>':''}${a.phone||''}</td>
+        <td style="font-size:.74rem">${esc(a.email||'')}${a.email&&a.phone?'<br>':''}${esc(a.phone||'')}</td>
         <td>${this._rcStageFlag(a.stage)}</td><td>${this._stars(a.rating)}</td>
         <td>${a.cv_url?`<a href="${a.cv_url}" target="_blank" style="color:var(--teal)">📎 CV</a>`:'—'}</td>
         <td style="font-size:.76rem">${a.applied_date?String(a.applied_date).slice(0,10):'—'}</td>
@@ -3802,7 +3848,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     if($('vc-jd'))$('vc-jd').value=v?.description||'';
     const mgrs=Object.entries(this.staff).filter(([i,s])=>s.role==='manager'||s.role==='country_leader')
       .sort((a,b)=>a[1].name.localeCompare(b[1].name));
-    $('vc-manager').innerHTML='<option value="">— Not set —</option>'+mgrs.map(([i,s])=>`<option value="${i}" ${v?.hiring_manager===i?'selected':''}>${s.name}</option>`).join('');
+    $('vc-manager').innerHTML='<option value="">— Not set —</option>'+mgrs.map(([i,s])=>`<option value="${i}" ${v?.hiring_manager===i?'selected':''}>${esc(s.name)}</option>`).join('');
     $('vc-msg').textContent='';
     $('vacancy-modal').classList.add('open');
   }
@@ -3824,7 +3870,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const vacs=this._vacs||[];
     if(!vacs.length&&!a)return toast('Create a vacancy first','err');
     $('ap-id').value=a?.id||'';
-    $('ap-vacancy').innerHTML=vacs.map(v=>`<option value="${v.id}" ${a?.vacancy_id===v.id?'selected':''}>${v.position} (${v.unit||''})</option>`).join('');
+    $('ap-vacancy').innerHTML=vacs.map(v=>`<option value="${v.id}" ${a?.vacancy_id===v.id?'selected':''}>${esc(v.position)} (${esc(v.unit||'')})</option>`).join('');
     $('ap-name').value=a?.name||'';
     $('ap-email').value=a?.email||'';
     $('ap-phone').value=a?.phone||'';
@@ -3884,7 +3930,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
         const avg=rs.length?rs.reduce((a,b)=>a+b,0)/rs.length:0;
         return t+avg*(+x.weight||0)/100;},0);
       const done=r.status!=='Draft';
-      return `<tr><td><strong>${r.period||'—'}</strong></td><td style="font-size:.8rem">${r.review_type||'Annual'}</td>
+      return `<tr><td><strong>${esc(r.period||'—')}</strong></td><td style="font-size:.8rem">${esc(r.review_type||'Annual')}</td>
         <td style="font-size:.8rem">${this._sName(r.line_manager)||'—'}</td>
         <td>${selfScore.toFixed(2)} / 5</td>
         <td><span class="c-flag ${sc[r.status]||'none'}">${r.status||'Draft'}</span></td>
@@ -3902,7 +3948,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       .sort((a,b)=>a[1].name.localeCompare(b[1].name));
     const pick=r?.line_manager||me.supervisor||'';
     $('ma-mgr').innerHTML='<option value="">— Select your supervisor —</option>'+
-      mgrs.map(([i,s])=>`<option value="${i}" ${pick===i?'selected':''}>${s.name} — ${s.unit||''}</option>`).join('');
+      mgrs.map(([i,s])=>`<option value="${i}" ${pick===i?'selected':''}>${esc(s.name)} — ${esc(s.unit||'')}</option>`).join('');
     $('ma-comment').value=r?.emp_comment||'';
     if($('ma-overall'))$('ma-overall').value=r?.self_overall||0;
     if($('ma-career'))$('ma-career').value=r?.career_goals||'';
@@ -3918,10 +3964,10 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     el.innerHTML=this._myKpas.map((k,i)=>`
       <div class="kpa-box">
         <div class="kpa-hd"><span style="font-size:.72rem;color:var(--text3);font-weight:700">KPA ${i+1}</span>
-          <strong style="flex:1">${k.name||''}</strong>
+          <strong style="flex:1">${esc(k.name||'')}</strong>
           <span style="font-size:.74rem;color:var(--text2)">${k.weight||0}%</span></div>
         ${(k.kpis||[]).map((x,j)=>`<div class="kpi-row">
-          <input class="fi ki" value="${x.kpi||''}" placeholder="What did you deliver?" oninput="APP._myKpiSet(${i},${j},'kpi',this.value)">
+          <input class="fi ki" value="${esc(x.kpi||'')}" placeholder="What did you deliver?" oninput="APP._myKpiSet(${i},${j},'kpi',this.value)">
           <input class="fi kr" type="number" min="0" max="5" step="0.5" value="${x.self||0}" title="Your rating" oninput="APP._myKpiSet(${i},${j},'self',this.value)">
           <button class="bsm" style="background:var(--surf);border:1px solid var(--border);color:var(--text2)" onclick="APP._myDelKPI(${i},${j})">✕</button>
         </div>`).join('')}
@@ -3994,8 +4040,8 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     body.innerHTML=rows.map(r=>{
       const score=(+r.final_score||0).toFixed(2);
       const band=score>=4.5?'green':score>=3?'green':score>=2?'amber':'red';
-      return `<tr><td><strong>${this._sName(r.staff_id)}</strong><br><span style="font-size:.7rem;color:var(--text3)">${r.job_title||''}</span></td>
-        <td style="font-size:.8rem">${r.period||'—'}</td><td style="font-size:.78rem">${r.review_type||'Annual'}</td>
+      return `<tr><td><strong>${esc(this._sName(r.staff_id))}</strong><br><span style="font-size:.7rem;color:var(--text3)">${esc(r.job_title||'')}</span></td>
+        <td style="font-size:.8rem">${esc(r.period||'—')}</td><td style="font-size:.78rem">${esc(r.review_type||'Annual')}</td>
         <td><strong>${score}</strong> / 5</td>
         <td><span class="c-flag ${band}">${this._ratingWord(score)}</span></td>
         <td><span class="c-flag ${sc[r.status]||'none'}">${r.status||'Draft'}</span>${r.ack_by_staff?' ✔':''}</td>
@@ -4008,7 +4054,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const r=id?(this._perfRows||[]).find(x=>x.id===id):null;
     this._popStaffSel('pf-staff',r?.staff_id);
     const mgrs=Object.entries(this.staff).filter(([i,s])=>s.role==='manager'||s.role==='country_leader').sort((a,b)=>a[1].name.localeCompare(b[1].name));
-    $('pf-mgr').innerHTML='<option value="">— Not set —</option>'+mgrs.map(([i,s])=>`<option value="${i}" ${r?.line_manager===i?'selected':''}>${s.name}</option>`).join('');
+    $('pf-mgr').innerHTML='<option value="">— Not set —</option>'+mgrs.map(([i,s])=>`<option value="${i}" ${r?.line_manager===i?'selected':''}>${esc(s.name)}</option>`).join('');
     $('pf-id').value=r?.id||'';
     $('pf-type').value=r?.review_type||'Annual';
     $('pf-period').value=r?.period||(new Date().getFullYear()+' Annual');
@@ -4041,19 +4087,19 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       <div class="kpa-box">
         <div class="kpa-hd">
           <span style="font-size:.72rem;color:var(--text3);font-weight:700">KPA ${i+1}</span>
-          <input class="fi kn" value="${k.name||''}" placeholder="KPA name" oninput="APP._kpaSet(${i},'name',this.value)">
+          <input class="fi kn" value="${esc(k.name||'')}" placeholder="KPA name" oninput="APP._kpaSet(${i},'name',this.value)">
           <input class="fi kw" type="number" min="0" max="100" value="${k.weight||0}" oninput="APP._kpaSet(${i},'weight',this.value)"> <span style="font-size:.74rem;color:var(--text2)">% weight</span>
           <button class="bsm" style="background:rgba(239,68,68,.12);color:var(--red)" onclick="APP.delKPA(${i})">✕</button>
         </div>
         ${(k.kpis||[]).map((x,j)=>`<div class="kpi-row">
-          <input class="fi ki" value="${x.kpi||''}" placeholder="KPI" oninput="APP._kpiSet(${i},${j},'kpi',this.value)">
-          <input class="fi ks" value="${x.standard||''}" placeholder="Quality standard" oninput="APP._kpiSet(${i},${j},'standard',this.value)">
+          <input class="fi ki" value="${esc(x.kpi||'')}" placeholder="KPI" oninput="APP._kpiSet(${i},${j},'kpi',this.value)">
+          <input class="fi ks" value="${esc(x.standard||'')}" placeholder="Quality standard" oninput="APP._kpiSet(${i},${j},'standard',this.value)">
           <input class="fi kr" type="number" min="0" max="5" step="0.5" value="${x.self||0}" title="Self rating" oninput="APP._kpiSet(${i},${j},'self',this.value)">
           <input class="fi kr" type="number" min="0" max="5" step="0.5" value="${x.mgr||0}" title="Manager rating" oninput="APP._kpiSet(${i},${j},'mgr',this.value)">
           <button class="bsm" style="background:var(--surf);border:1px solid var(--border);color:var(--text2)" onclick="APP.delKPI(${i},${j})">✕</button>
         </div>`).join('')}
         <button class="bsm" style="background:var(--surf);border:1px solid var(--border);color:var(--text2);margin:.2rem 0 .4rem" onclick="APP.addKPI(${i})">＋ KPI</button>
-        <input class="fi" value="${k.commentary||''}" placeholder="Commentary" oninput="APP._kpaSet(${i},'commentary',this.value)">
+        <input class="fi" value="${esc(k.commentary||'')}" placeholder="Commentary" oninput="APP._kpaSet(${i},'commentary',this.value)">
         <div class="kpa-avg">Average rating: <strong>${this._kpaAvg(k).toFixed(2)}</strong> · Weighted: <strong>${(this._kpaAvg(k)*(+k.weight||0)/100).toFixed(3)}</strong></div>
       </div>`).join('');
     this._pfTotals();
@@ -4102,13 +4148,13 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const {score}=this._pfTotals();
     const nm=this._sName($('pf-staff').value);
     const rows=this._kpas.map((k,i)=>`
-      <tr><td colspan="6" style="background:#eef1ff;font-weight:bold">KPA ${i+1}: ${k.name||''} — weighting ${k.weight||0}%</td></tr>
+      <tr><td colspan="6" style="background:#eef1ff;font-weight:bold">KPA ${i+1}: ${esc(k.name||'')} — weighting ${k.weight||0}%</td></tr>
       <tr class="hd"><th>KPI</th><th>Quality Standard</th><th>Self (1-5)</th><th>Manager (1-5)</th><th>Final Avg</th><th>Weighted</th></tr>
       ${(k.kpis||[]).map(x=>{const f=(+x.self&&+x.mgr)?((+x.self+ +x.mgr)/2):(+x.mgr|| +x.self||0);
-        return `<tr><td>${x.kpi||''}</td><td>${x.standard||''}</td><td>${x.self||0}</td><td>${x.mgr||0}</td><td>${f.toFixed(2)}</td><td></td></tr>`;}).join('')}
-      <tr><td colspan="4" style="font-style:italic">Commentary: ${k.commentary||'—'}</td><td><strong>${this._kpaAvg(k).toFixed(2)}</strong></td><td><strong>${(this._kpaAvg(k)*(+k.weight||0)/100).toFixed(3)}</strong></td></tr>`).join('');
+        return `<tr><td>${esc(x.kpi||'')}</td><td>${esc(x.standard||'')}</td><td>${x.self||0}</td><td>${x.mgr||0}</td><td>${f.toFixed(2)}</td><td></td></tr>`;}).join('')}
+      <tr><td colspan="4" style="font-style:italic">Commentary: ${esc(k.commentary||'—')}</td><td><strong>${this._kpaAvg(k).toFixed(2)}</strong></td><td><strong>${(this._kpaAvg(k)*(+k.weight||0)/100).toFixed(3)}</strong></td></tr>`).join('');
     const w=window.open('','_blank');
-    w.document.write(`<html><head><meta charset="UTF-8"><title>Appraisal — ${nm}</title><style>
+    w.document.write(`<html><head><meta charset="UTF-8"><title>Appraisal — ${esc(nm)}</title><style>
       body{font-family:Arial,sans-serif;font-size:11px;color:#1e293b;padding:14mm}
       h1{font-size:15px;color:#2D3592;border-bottom:3px solid #2D3592;padding-bottom:7px;margin:0 0 4px}
       .meta{font-size:10px;color:#555;margin-bottom:12px}
@@ -4120,7 +4166,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       .sig div{flex:1;border-top:1px solid #777;padding-top:5px;font-size:10px}
       </style></head><body>
       <h1>The Hunger Project — Ghana · Annual Performance Review</h1>
-      <div class="meta"><strong>${nm}</strong> · ${$('pf-job').value||''} · ${$('pf-dept').value||''} · ${$('pf-loc').value||''}<br>
+      <div class="meta"><strong>${esc(nm)}</strong> · ${esc($('pf-job').value||'')} · ${esc($('pf-dept').value||'')} · ${esc($('pf-loc').value||'')}<br>
         Period: ${$('pf-period').value||''} · Type: ${$('pf-type').value} · Review date: ${$('pf-date').value||''}<br>
         Line manager: ${this._sName($('pf-mgr').value)||'—'}</div>
       <table>${rows}</table>
@@ -4145,7 +4191,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     body.innerHTML=rows.map(r=>{
       const exp=r.expiry_date?String(r.expiry_date).slice(0,10):'';
       const expFlag=exp?(exp<today?`<span class="c-flag red">Expired ${exp}</span>`:`<span class="c-flag ${exp<new Date(Date.now()+60*86400000).toISOString().slice(0,10)?'amber':'green'}">${exp}</span>`):'—';
-      return`<tr><td><strong>${this._sName(r.staff_id)}</strong></td><td style="font-size:.8rem">${r.course||'—'}</td><td style="font-size:.78rem">${r.provider||'—'}</td><td style="font-size:.78rem">${r.completed_date?String(r.completed_date).slice(0,10):'—'}</td><td>${expFlag}</td><td>${r.certificate_url?`<a href="${r.certificate_url}" target="_blank" style="color:var(--teal)">📎 View</a>`:'—'}</td><td><button class="bsm bsm-navy" onclick="APP.openTrainModal('${r.id}')">✏</button></td></tr>`;
+      return`<tr><td><strong>${esc(this._sName(r.staff_id))}</strong></td><td style="font-size:.8rem">${esc(r.course||'—')}</td><td style="font-size:.78rem">${esc(r.provider||'—')}</td><td style="font-size:.78rem">${r.completed_date?String(r.completed_date).slice(0,10):'—'}</td><td>${expFlag}</td><td>${r.certificate_url?`<a href="${r.certificate_url}" target="_blank" style="color:var(--teal)">📎 View</a>`:'—'}</td><td><button class="bsm bsm-navy" onclick="APP.openTrainModal('${r.id}')">✏</button></td></tr>`;
     }).join('');
   }
   openTrainModal(id){
@@ -4178,7 +4224,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     if(!rows.length){body.innerHTML='<tr><td colspan="7"><div class="empty"><div class="empty-ico">⚖</div>No cases recorded</div></td></tr>';return;}
     body.innerHTML=rows.map(r=>{
       const st=r.status==='Closed'?'<span class="c-flag green">Closed</span>':r.status==='Under Review'?'<span class="c-flag amber">Under Review</span>':'<span class="c-flag red">Open</span>';
-      return`<tr><td><strong>${this._sName(r.staff_id)}</strong></td><td style="font-size:.8rem">${r.case_type||'—'}</td><td style="font-size:.78rem">${r.opened_date?String(r.opened_date).slice(0,10):'—'}</td><td>${st}</td><td style="font-size:.74rem;color:var(--text2)">${r.summary||'—'}</td><td style="font-size:.74rem;color:var(--text2)">${r.outcome||'—'}</td><td><button class="bsm bsm-navy" onclick="APP.openCaseModal('${r.id}')">✏</button></td></tr>`;
+      return`<tr><td><strong>${esc(this._sName(r.staff_id))}</strong></td><td style="font-size:.8rem">${esc(r.case_type||'—')}</td><td style="font-size:.78rem">${r.opened_date?String(r.opened_date).slice(0,10):'—'}</td><td>${st}</td><td style="font-size:.74rem;color:var(--text2)">${esc(r.summary||'—')}</td><td style="font-size:.74rem;color:var(--text2)">${esc(r.outcome||'—')}</td><td><button class="bsm bsm-navy" onclick="APP.openCaseModal('${r.id}')">✏</button></td></tr>`;
     }).join('');
   }
   openCaseModal(id){
@@ -4256,7 +4302,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       return `<li class="oc-lvl-${lvl}"><div class="oc-node">
           ${isHR?`<button class="oc-edit" title="Edit position" onclick="APP.openOrgModal('${id}')">✏</button>`:''}
           ${av}
-          <div class="oc-name">${st.name}</div>
+          <div class="oc-name">${esc(st.name)}</div>
           <div class="oc-title">${titleOf(id)}</div>
           <div class="oc-unit">${id}</div>
         </div>${ch.length?`<ul>${ch.map(c=>node(c,lvl+1)).join('')}</ul>`:''}</li>`;
@@ -4281,7 +4327,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     const cur=o.reports_to!==undefined&&o.reports_to!==null?o.reports_to:(st.supervisor||'');
     const opts=Object.entries(this.staff).filter(([i,s])=>s.role!=='admin'&&i!==id)
       .sort((a,b)=>a[1].name.localeCompare(b[1].name))
-      .map(([i,s])=>`<option value="${i}" ${i===cur?'selected':''}>${s.name} (${s.unit||''})</option>`).join('');
+      .map(([i,s])=>`<option value="${i}" ${i===cur?'selected':''}>${esc(s.name)} (${esc(s.unit||'')})</option>`).join('');
     $('og-reports').innerHTML=`<option value="" ${!cur?'selected':''}>— Top level (no manager) —</option>`+opts;
     $('og-title').value=o.title||st.unit||'';
     $('og-order').value=o.sort_order??100;
@@ -4323,7 +4369,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       h1{font-size:15px;color:#2D3592;border-bottom:3px solid #2D3592;padding-bottom:8px}
       .meta{font-size:9px;color:#64748b;margin-bottom:14px}</style></head>
       <body data-theme="light"><h1>The Hunger Project — Ghana · Organogram</h1>
-      <div class="meta">Generated ${new Date().toLocaleString('en-GB')} · by ${this.user.name}</div>
+      <div class="meta">Generated ${new Date().toLocaleString('en-GB')} · by ${esc(this.user.name)}</div>
       <div class="oc-wrap">${tree.innerHTML}</div>
       <div class="no-print" style="margin-top:16px"><button onclick="window.print()" style="padding:8px 20px;background:#2D3592;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:600">🖨 Print</button></div>
       </body></html>`);
@@ -4428,13 +4474,13 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     this._payCalc=[];
     body.innerHTML=list.map(([id,s])=>{
       const ps=payMap[id];
-      if(!ps||!+ps.basic)return`<tr><td><strong>${s.name}</strong><br><span style="font-size:.72rem;color:var(--text3)">${id}</span></td><td colspan="8" style="color:var(--text3);font-size:.78rem">No salary set</td><td><button class="bsm bsm-navy" onclick="APP.openPayModal('${id}')">✏ Setup</button></td></tr>`;
+      if(!ps||!+ps.basic)return`<tr><td><strong>${esc(s.name)}</strong><br><span style="font-size:.72rem;color:var(--text3)">${id}</span></td><td colspan="8" style="color:var(--text3);font-size:.78rem">No salary set</td><td><button class="bsm bsm-navy" onclick="APP.openPayModal('${id}')">✏ Setup</button></td></tr>`;
       const c=this._calcPay(ps,S);
       Object.keys(tot).forEach(k=>tot[k]+=c[k]);
       let alloc=[];try{alloc=JSON.parse(ps.cost_allocation||'[]');}catch(e){}
       let allowList=[];try{allowList=JSON.parse(ps.allowances||'[]');}catch(e){}
       this._payCalc.push({id,name:s.name,unit:s.unit,email:s.email||'',designation:ps.designation||'',...c,basic:+ps.basic,alloc,allowances:allowList});
-      return`<tr><td><strong>${s.name}</strong><br><span style="font-size:.72rem;color:var(--text3)">${id}</span></td><td>${this._ghs(ps.basic)}</td><td style="font-size:.72rem">${c.allowStr}</td><td>${this._ghs(c.gross)}</td><td>${this._ghs(c.ssnitEmp)}</td><td>${this._ghs(c.tier3)}</td><td>${this._ghs(c.paye)}</td><td><strong>${this._ghs(c.net)}</strong></td><td>${this._ghs(c.cost)}</td><td><button class="bsm bsm-navy" onclick="APP.openPayModal('${id}')">✏</button></td></tr>`;
+      return`<tr><td><strong>${esc(s.name)}</strong><br><span style="font-size:.72rem;color:var(--text3)">${id}</span></td><td>${this._ghs(ps.basic)}</td><td style="font-size:.72rem">${c.allowStr}</td><td>${this._ghs(c.gross)}</td><td>${this._ghs(c.ssnitEmp)}</td><td>${this._ghs(c.tier3)}</td><td>${this._ghs(c.paye)}</td><td><strong>${this._ghs(c.net)}</strong></td><td>${this._ghs(c.cost)}</td><td><button class="bsm bsm-navy" onclick="APP.openPayModal('${id}')">✏</button></td></tr>`;
     }).join('');
     const sm=$(p+'pay-summary');
     if(sm)sm.innerHTML=`<div class="cs-box"><div class="cs-num" style="font-size:1rem">${this._ghs(tot.gross)}</div><div class="cs-lbl">Gross</div></div>
@@ -4698,14 +4744,14 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
         <div class="net">Net Pay: &nbsp; GH₵ &nbsp; <b>${f(r.net)}</b></div>
         <div class="cols">
           <div class="col"><table class="det">
-            <tr><td class="k">Employee Name :</td><td>${r.name}</td></tr>
+            <tr><td class="k">Employee Name :</td><td>${esc(r.name)}</td></tr>
             <tr><td class="k">Employee ID :</td><td>${r.id}</td></tr>
-            <tr><td class="k">E-mail ID</td><td>${r.email||''}</td></tr>
+            <tr><td class="k">E-mail ID</td><td>${esc(r.email||'')}</td></tr>
             <tr><td class="k">Contact No :</td><td>${bank.phone||s.phone||''}</td></tr>
           </table></div>
           <div class="col"><table class="det">
-            <tr><td class="k">Department :</td><td>${r.unit||''}</td></tr>
-            <tr><td class="k">Designation :</td><td>${r.designation||''}</td></tr>
+            <tr><td class="k">Department :</td><td>${esc(r.unit||'')}</td></tr>
+            <tr><td class="k">Designation :</td><td>${esc(r.designation||'')}</td></tr>
             <tr><td class="k">Bank Account No.</td><td>${this._maskAcct(bank.bank_account)}</td></tr>
             <tr><td class="k">Pay Period:</td><td>${month}</td></tr>
             <tr><td class="k">Generated:</td><td>${new Date().toLocaleString('en-GB',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})}</td></tr>
@@ -4826,10 +4872,10 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       'Approved':'Approved — payslips may now be released',
       'Returned':'Returned for correction'}[st]||'';
     let line=`<span class="c-flag ${badge}">${st}</span> &nbsp;<span style="color:var(--text2)">${stageNote}</span>`;
-    if(run.prepared_by)line+=`<br>Prepared by <strong>${run.prepared_by}</strong>`;
-    if(run.submitted_by)line+=` · Submitted by <strong>${run.submitted_by}</strong>`;
-    if(run.approved_by)line+=` · Approved by <strong>${run.approved_by}</strong> ${run.approved_at?String(run.approved_at).slice(0,10):''}`;
-    if(run.approver_note)line+=`<br><span style="color:var(--red)">Note: ${run.approver_note}</span>`;
+    if(run.prepared_by)line+=`<br>Prepared by <strong>${esc(run.prepared_by)}</strong>`;
+    if(run.submitted_by)line+=` · Submitted by <strong>${esc(run.submitted_by)}</strong>`;
+    if(run.approved_by)line+=` · Approved by <strong>${esc(run.approved_by)}</strong> ${run.approved_at?String(run.approved_at).slice(0,10):''}`;
+    if(run.approver_note)line+=`<br><span style="color:var(--red)">Note: ${esc(run.approver_note)}</span>`;
     el.innerHTML=line;
 
     show(sub,this._canPrepare()&&(st==='Draft'||st==='Returned'));
@@ -5038,7 +5084,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       const pct=items.length?Math.round(done/items.length*100):0;
       const bar=`<div style="display:flex;align-items:center;gap:.4rem"><div style="flex:1;height:7px;background:var(--surf2);border-radius:4px;overflow:hidden;min-width:70px"><div style="width:${pct}%;height:100%;background:${pct===100?'#16a34a':'#2D3592'}"></div></div><span style="font-size:.72rem;color:var(--text2)">${done}/${items.length}</span></div>`;
       const st=c.status==='Completed'?'<span class="c-flag green">Completed</span>':'<span class="c-flag amber">In Progress</span>';
-      return `<tr><td><strong>${this._sName(c.staff_id)}</strong></td>
+      return `<tr><td><strong>${esc(this._sName(c.staff_id))}</strong></td>
         <td>${c.kind==='offboarding'?'📤 Offboarding':'🚀 Onboarding'}</td>
         <td style="font-size:.78rem">${c.start_date?fmtISO(c.start_date):'—'}</td>
         <td style="font-size:.78rem">${c.target_date?fmtISO(c.target_date):'—'}</td>
@@ -5123,10 +5169,10 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     body.innerHTML=list.map(a=>{
       const assigned=(a.status==='Assigned');
       return `<tr><td style="font-weight:600">${a.id}</td>
-        <td>${a.name||''}${a.value>0?`<br><span style="font-size:.68rem;color:var(--text3)">${this._ghs(a.value)}</span>`:''}</td>
-        <td style="font-size:.78rem">${a.category||'—'}</td>
+        <td>${esc(a.name||'')}${a.value>0?`<br><span style="font-size:.68rem;color:var(--text3)">${this._ghs(a.value)}</span>`:''}</td>
+        <td style="font-size:.78rem">${esc(a.category||'—')}</td>
         <td style="font-size:.74rem">${a.serial_no||'—'}</td>
-        <td style="font-size:.78rem">${a.condition||'—'}</td>
+        <td style="font-size:.78rem">${esc(a.condition||'—')}</td>
         <td><span class="c-flag ${cc[a.status]||'none'}">${a.status||'Available'}</span></td>
         <td style="font-size:.78rem">${assigned?this._sName(a.assigned_to):'—'}</td>
         <td>${assigned
@@ -5270,12 +5316,12 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       tr:nth-child(even) td{background:#f8fafc}
       </style></head><body>
       <h1>The Hunger Project — Ghana · Asset Movement History</h1>
-      <div class="meta"><strong>${assetId}</strong> — ${a?.name||''} ${a?.serial_no?('· Serial '+a.serial_no):''}<br>
+      <div class="meta"><strong>${assetId}</strong> — ${esc(a?.name||'')} ${a?.serial_no?('· Serial '+a.serial_no):''}<br>
         Generated ${new Date().toLocaleString('en-GB')}</div>
       <table><tr><th>Date</th><th>Action</th><th>Staff</th><th>Condition</th><th>Note</th><th>Handled by</th></tr>
       ${rows.length?rows.map(m=>`<tr><td>${new Date(m.created_at).toLocaleString('en-GB')}</td>
-        <td>${m.action}</td><td>${m.staff_name||'—'}</td><td>${m.condition||''}</td>
-        <td>${m.note||''}</td><td>${m.handled_by||''}</td></tr>`).join('')
+        <td>${esc(m.action)}</td><td>${esc(m.staff_name||'—')}</td><td>${esc(m.condition||'')}</td>
+        <td>${esc(m.note||'')}</td><td>${esc(m.handled_by||'')}</td></tr>`).join('')
         :'<tr><td colspan="6">No movements recorded</td></tr>'}
       </table>
       <div style="text-align:center;margin-top:16px" class="no-print"><button onclick="window.print()" style="padding:8px 22px;background:#2D3592;color:#fff;border:0;border-radius:6px;font-weight:600;cursor:pointer">🖨 Print</button></div>
@@ -5309,7 +5355,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     el.innerHTML=this._csStages.map((st,i)=>`
       <div style="display:flex;gap:.5rem;align-items:center;margin-bottom:.4rem;flex-wrap:wrap">
         <input type="checkbox" ${st.done?'checked':''} onchange="APP._csSet(${i},'done',this.checked)">
-        <span style="flex:2;min-width:200px;font-size:.8rem">${st.name}</span>
+        <span style="flex:2;min-width:200px;font-size:.8rem">${esc(st.name)}</span>
         <input class="fi" type="date" style="width:150px" value="${st.date||''}" onchange="APP._csSet(${i},'date',this.value)">
       </div>`).join('');
   }
@@ -5317,7 +5363,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     {this._csStages[i].date=new Date().toISOString().slice(0,10);this._renderCaseStages();}}
   _renderCaseDocs(docs){
     $('cs-docs').innerHTML=docs.length
-      ? docs.map((d,i)=>`<span class="hr-doc-chip">📎 <a href="${d.url}" target="_blank">${d.name}</a> <a href="#" onclick="APP.removeCaseDoc(${i});return false" style="color:var(--red)">✕</a></span>`).join('')
+      ? docs.map((d,i)=>`<span class="hr-doc-chip">📎 <a href="${esc(d.url)}" target="_blank">${esc(d.name)}</a> <a href="#" onclick="APP.removeCaseDoc(${i});return false" style="color:var(--red)">✕</a></span>`).join('')
       : '<span style="font-size:.76rem;color:var(--text3)">No documents attached yet.</span>';
   }
   removeCaseDoc(i){
@@ -5378,8 +5424,8 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     this._toRate=rows;
     this._setGrpBadge('badge-myapr',rows.length);
     if(!rows.length){body.innerHTML='<tr><td colspan="5" style="color:var(--text3);font-size:.8rem">Nothing awaiting your rating.</td></tr>';return;}
-    body.innerHTML=rows.map(r=>`<tr><td><strong>${this._sName(r.staff_id)}</strong></td>
-      <td>${r.period||'—'}</td><td>${(+r.self_score||0).toFixed(2)}/5</td>
+    body.innerHTML=rows.map(r=>`<tr><td><strong>${esc(this._sName(r.staff_id))}</strong></td>
+      <td>${esc(r.period||'—')}</td><td>${(+r.self_score||0).toFixed(2)}/5</td>
       <td style="font-size:.76rem">${r.self_submitted?String(r.self_submitted).slice(0,10):'—'}</td>
       <td><button class="bsm bsm-navy" onclick="APP.openMgrRating('${r.id}')">📝 Rate</button></td></tr>`).join('');
   }
@@ -5407,7 +5453,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     el.innerHTML=this._mrKpas.map((k,i)=>`
       <div class="kpa-box">
         <div class="kpa-hd"><span style="font-size:.72rem;color:var(--text3);font-weight:700">KPA ${i+1}</span>
-          <strong style="flex:1">${k.name||''}</strong><span style="font-size:.74rem;color:var(--text2)">${k.weight||0}%</span></div>
+          <strong style="flex:1">${esc(k.name||'')}</strong><span style="font-size:.74rem;color:var(--text2)">${k.weight||0}%</span></div>
         ${(k.kpis||[]).map((x,j)=>{
           const self=+x.self||0,mgr=+x.mgr||0;
           const fin=(self&&mgr)?((self+mgr)/2).toFixed(2):(mgr||self||0).toFixed(2);
@@ -5534,9 +5580,9 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     if(f)rows=rows.filter(r=>r.outcome===f);
     if(lb)lb.innerHTML=rows.length?rows.map(r=>`<tr>
       <td style="font-size:.76rem;white-space:nowrap">${new Date(r.created_at).toLocaleString('en-GB')}</td>
-      <td style="font-size:.76rem">${r.staff_id||'—'}</td><td>${r.name||'—'}</td>
-      <td><span class="c-flag ${r.outcome==='success'?'green':'red'}">${r.outcome}</span></td>
-      <td style="font-size:.74rem;color:var(--text2)">${r.reason||''}</td></tr>`).join('')
+      <td style="font-size:.76rem">${r.staff_id||'—'}</td><td>${esc(r.name||'—')}</td>
+      <td><span class="c-flag ${r.outcome==='success'?'green':'red'}">${esc(r.outcome)}</span></td>
+      <td style="font-size:.74rem;color:var(--text2)">${esc(r.reason||'')}</td></tr>`).join('')
       :'<tr><td colspan="5" style="color:var(--text3);font-size:.8rem">No sign-in attempts recorded yet.</td></tr>';
   }
   async endSession(sid,staffId){
@@ -5670,12 +5716,12 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     body.innerHTML=list.map(g=>{
       const f=this._grantFlag(g.end_date);
       return `<tr><td style="font-weight:600">${g.id}</td>
-        <td>${g.name||''}${g.amount>0?`<br><span style="font-size:.7rem;color:var(--text3)">${g.currency||''} ${(+g.amount).toLocaleString()}</span>`:''}</td>
+        <td>${esc(g.name||'')}${g.amount>0?`<br><span style="font-size:.7rem;color:var(--text3)">${g.currency||''} ${(+g.amount).toLocaleString()}</span>`:''}</td>
         <td style="font-size:.78rem">${g.pc_local||'—'}</td>
         <td style="font-size:.78rem">${this._grDate(g.start_date)}</td>
         <td style="font-size:.78rem;font-weight:600">${this._grDate(g.end_date)}</td>
         <td style="font-size:.78rem">${f.months!==null&&f.days>=0?f.months:'—'}</td>
-        <td><span class="c-flag ${f.cls}">${f.label}</span></td>
+        <td><span class="c-flag ${f.cls}">${esc(f.label)}</span></td>
         <td><button class="bsm bsm-navy" onclick="APP.openGrantModal('${g.id}')">✏</button></td></tr>`;
     }).join('');
   }
@@ -5769,11 +5815,11 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       const f=this._contractFlag(s.contractEnd);
       const start=s.contractStart?fmtISO(s.contractStart):'—';
       const end=s.contractEnd?fmtISO(s.contractEnd):'—';
-      return `<tr><td><strong>${s.name}</strong><br><span style="font-size:.72rem;color:var(--text3)">${id}</span></td>`+
-        `<td style="font-size:.8rem">${s.unit||'—'}</td>`+
+      return `<tr><td><strong>${esc(s.name)}</strong><br><span style="font-size:.72rem;color:var(--text3)">${id}</span></td>`+
+        `<td style="font-size:.8rem">${esc(s.unit||'—')}</td>`+
         `<td style="font-size:.8rem">${start}</td>`+
         `<td style="font-size:.8rem">${end}</td>`+
-        `<td><span class="c-flag ${f.cls}">${f.label}</span></td>`+
+        `<td><span class="c-flag ${f.cls}">${esc(f.label)}</span></td>`+
         `<td><button class="bsm bsm-navy" onclick="APP.openContractModal('${id}')">✏ Edit</button></td></tr>`;
     }).join('');
   }
@@ -5854,7 +5900,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     }).sort((a,b)=>a[1].name.localeCompare(b[1].name));
     sel.innerHTML='<option value="">— Select a manager —</option>'+
       (managers.length
-        ? managers.map(([id,s])=>`<option value="${id}">${s.name} (${s.unit||'—'})</option>`).join('')
+        ? managers.map(([id,s])=>`<option value="${id}">${esc(s.name)} (${esc(s.unit||'—')})</option>`).join('')
         : '<option value="" disabled>⚠ No managers found — check staff roles in admin panel</option>');
 
     // Load current delegation from Supabase settings
