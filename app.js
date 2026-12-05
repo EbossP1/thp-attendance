@@ -1979,6 +1979,7 @@ class App{
     const body=$('mgr-leave-body');if(!body)return;
     const uid=this.user.id;
     const items=this._myLeaveQueue();
+    this.renderLeaveCalendar();
     if(!items.length){body.innerHTML='<tr><td colspan="7"><div class="empty"><div class="empty-ico">🏖</div>No pending requests</div></td></tr>';return;}
     body.innerHTML=items.slice().reverse().map(l=>`<tr>
       <td><strong>${esc(l.name)}</strong><div style="font-size:.72rem;color:var(--text2)">${esc(l.unit)}</div></td>
@@ -2148,8 +2149,54 @@ class App{
     if(lv.handoverNote)infoHTML+=`<strong>Handover Note:</strong> <span style="color:var(--text)">${esc(lv.handoverNote)}</span> <button class="bsm bsm-navy" style="margin-left:6px;font-size:.72rem" onclick="APP._dlHandover('${id}')">⬇ Download</button><br>`;
     infoHTML+=`<strong>Supervisor (${esc(supName)}):</strong> <span class="stage-badge ${_bs(lv.supervisorStatus)}">${lv.supervisorStatus}</span><br>
       <strong>Final (${esc(finalName)}):</strong> <span class="stage-badge ${_bs(lv.finalApproverStatus||lv.hrStatus)}">${lv.finalApproverStatus||lv.hrStatus||'Pending'}</span>`;
+    // F3: warn when others in the same unit are away on overlapping days
+    const clash=this._leaveClashes(lv);
+    if(clash.length){
+      const unitSize=Object.values(this.staff).filter(s=>s&&s.active!==false&&(s.unit||'')===(lv.unit||'')).length;
+      infoHTML+=`<div class="clash-box" role="note"><strong>⚠ ${clash.length} other${clash.length>1?'s':''} in ${esc(lv.unit||'this unit')} ${clash.length>1?'are':'is'} away on some of these days</strong>`
+        +(unitSize?` <span style="opacity:.8">(unit of ${unitSize})</span>`:'')
+        +'<ul>'+clash.map(c=>`<li>${esc(c.name)} — ${esc(c.type)}, ${fmtISO(c.startDate)} → ${fmtISO(c.endDate)} <em>(${esc(c.status)})</em></li>`).join('')+'</ul></div>';
+    }
     $('lm-info').innerHTML=infoHTML;
     $('lm-note').value='';$('lm-id').value=id;$('leave-modal').classList.add('open');
+  }
+  /* F3: other approved or pending leave in the same unit that overlaps this one */
+  _leaveClashes(lv){
+    const s=lv.startDate,e=lv.endDate;if(!s||!e)return[];
+    return this.leave.filter(o=>o.id!==lv.id&&o.staffId!==lv.staffId&&(o.unit||'')===(lv.unit||'')
+      &&o.status!=='Rejected'&&o.status!=='Cancelled'&&o.startDate<=e&&o.endDate>=s);
+  }
+  /* F3: month calendar of who is away (the manager's team; everyone for HR, CL, admin) */
+  renderLeaveCalendar(){
+    const box=$('m-leave-cal');if(!box)return;
+    const mi=$('m-leave-cal-month');
+    if(mi&&!mi.value)mi.value=new Date().toISOString().slice(0,7);
+    const [y,m]=(mi?.value||new Date().toISOString().slice(0,7)).split('-').map(Number);
+    const days=new Date(y,m,0).getDate();
+    const first=`${y}-${String(m).padStart(2,'0')}-01`,last=`${y}-${String(m).padStart(2,'0')}-${days}`;
+    const all=this._seesAllStaff();const team=all?null:this._myTeamIds();
+    const items=this.leave.filter(l=>l.status!=='Rejected'&&l.status!=='Cancelled'&&l.startDate<=last&&l.endDate>=first
+      &&(all||team.has(l.staffId)||l.staffId===this.user.id));
+    if(!items.length){box.innerHTML='<div class="empty" style="padding:1rem">Nobody is on leave this month.</div>';return;}
+    const by={};items.forEach(l=>{(by[l.staffId]=by[l.staffId]||{name:l.name,unit:l.unit,list:[]}).list.push(l);});
+    const rows=Object.values(by).sort((a,b)=>(a.unit||'').localeCompare(b.unit||'')||a.name.localeCompare(b.name));
+    const dayISO=d=>`${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+    const counts={};
+    let h='<table class="lcal"><thead><tr><th>Staff</th>';
+    for(let d=1;d<=days;d++){const wd=new Date(y,m-1,d).getDay();h+=`<th class="${wd===0||wd===6?'we':''}">${d}</th>`;}
+    h+='</tr></thead><tbody>';
+    rows.forEach(r=>{
+      h+=`<tr><td><strong>${esc(r.name)}</strong><div class="lcal-u">${esc(r.unit||'')}</div></td>`;
+      for(let d=1;d<=days;d++){
+        const iso=dayISO(d);const wd=new Date(y,m-1,d).getDay();
+        const l=r.list.find(x=>x.startDate<=iso&&x.endDate>=iso);
+        if(l&&wd!==0&&wd!==6){const k=(r.unit||'')+'|'+iso;counts[k]=(counts[k]||0)+1;}
+        h+=`<td class="${wd===0||wd===6?'we':''}${l?(l.status==='Approved'?' on':' pend'):''}" title="${l?esc(l.type+' ('+l.status+')'):''}"></td>`;
+      }
+      h+='</tr>';
+    });
+    h+='</tbody></table><div class="lcal-key"><span class="k on"></span> Approved <span class="k pend"></span> Waiting for approval <span class="k we"></span> Weekend</div>';
+    box.innerHTML=h;
   }
 
   /* ── Download handover note as text file ── */

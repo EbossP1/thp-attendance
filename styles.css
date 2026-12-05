@@ -924,3 +924,17 @@ code{background:var(--surf2);padding:2px 5px;border-radius:4px;font-size:.76rem;
 html.big-text{font-size:112.5%}
 html.big-text[data-theme="light"]{--text2:#334155;--text3:#475569;--border:rgba(0,0,0,.16)}
 html.big-text[data-theme="dark"]{--text2:#cbd5e1;--text3:#a7b3c6;--border:rgba(255,255,255,.16)}
+/* F3: leave clash warning and "Who's away" calendar */
+.clash-box{margin-top:.8rem;padding:.7rem .9rem;border-radius:10px;background:rgba(245,166,35,.12);border:1px solid rgba(245,166,35,.45);color:var(--text);font-size:.84rem}
+.clash-box ul{margin:.35rem 0 0 1.1rem}
+.lcal{border-collapse:collapse;font-size:.75rem;min-width:100%}
+.lcal th{padding:.3rem .15rem;text-align:center;font-weight:600;min-width:22px;letter-spacing:0;text-transform:none}
+.lcal th:first-child,.lcal td:first-child{text-align:left;min-width:150px;padding:.35rem .6rem;position:sticky;left:0;background:var(--surf);z-index:1}
+.lcal td{border:1px solid var(--border);height:30px;padding:0}
+.lcal .lcal-u{font-size:.72rem;color:var(--text3)}
+.lcal .we{background:var(--surf2)}
+.lcal td.on{background:#3DBFB8}
+.lcal td.pend{background:repeating-linear-gradient(45deg,rgba(245,166,35,.85) 0 4px,rgba(245,166,35,.45) 4px 8px)}
+.lcal-key{display:flex;gap:.5rem;align-items:center;font-size:.78rem;color:var(--text2);padding:.6rem 1rem}
+.lcal-key .k{display:inline-block;width:14px;height:14px;border-radius:3px;border:1px solid var(--border);margin-left:.6rem}
+.lcal-key .k.on{background:#3DBFB8}.lcal-key .k.pend{background:rgba(245,166,35,.85)}.lcal-key .k.we{background:var(--surf2)}

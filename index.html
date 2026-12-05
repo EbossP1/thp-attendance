@@ -617,6 +617,10 @@
           <div class="tcard-hdr"><h4>Pending My Review</h4><button class="bsm bsm-teal" onclick="APP.loadLeave()">🔄 Refresh</button></div>
           <div class="scr"><table><thead><tr><th>Staff</th><th>Type</th><th>Dates</th><th>Days</th><th>Reason</th><th>Doc</th><th>Action</th></tr></thead><tbody id="mgr-leave-body"></tbody></table></div>
         </div>
+        <div class="tcard" style="margin-top:1rem">
+          <div class="tcard-hdr"><h4>Who's away</h4><div class="t-btns"><label for="m-leave-cal-month" style="font-size:.8rem;color:var(--text2)">Month</label><input type="month" id="m-leave-cal-month" class="fi" style="width:auto;margin:0" onchange="APP.renderLeaveCalendar()"></div></div>
+          <div class="scr" id="m-leave-cal"></div>
+        </div>
       </div>
       <!-- Manager Reports -->
       <div id="m-report" class="panel">
