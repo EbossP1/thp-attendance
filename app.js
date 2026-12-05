@@ -368,6 +368,18 @@ function toggleTheme(){ /* dark mode retired; kept so old handlers do not error 
   try{localStorage.removeItem('thp_theme');}catch(e){}
 })();
 
+/* ── F8: larger text and stronger contrast, saved on this device ── */
+function setBigText(on){
+  document.documentElement.classList.toggle('big-text',!!on);
+  try{if(on)localStorage.setItem('thp_big_text','1');else localStorage.removeItem('thp_big_text');}catch(e){}
+  document.querySelectorAll('.pref-big-text').forEach(c=>c.checked=!!on);
+}
+(function initBigText(){
+  let on=false;try{on=localStorage.getItem('thp_big_text')==='1';}catch(e){}
+  if(on)document.documentElement.classList.add('big-text');
+  document.addEventListener('DOMContentLoaded',()=>document.querySelectorAll('.pref-big-text').forEach(c=>c.checked=on));
+})();
+
 /* ── LOADING OVERLAY ── */
 function showLoader(msg){
   const el=$('loading-overlay');if(!el)return;

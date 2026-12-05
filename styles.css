@@ -920,3 +920,7 @@ code{background:var(--surf2);padding:2px 5px;border-radius:4px;font-size:.76rem;
 .priv-table td:first-child .bsm{white-space:nowrap;font-size:.74rem;padding:.2rem .55rem}
 .priv-table th{white-space:nowrap}
 .pv-until{max-width:104px;font-size:.7rem}
+/* F8: larger text and stronger contrast */
+html.big-text{font-size:112.5%}
+html.big-text[data-theme="light"]{--text2:#334155;--text3:#475569;--border:rgba(0,0,0,.16)}
+html.big-text[data-theme="dark"]{--text2:#cbd5e1;--text3:#a7b3c6;--border:rgba(255,255,255,.16)}
