@@ -4984,9 +4984,9 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       .sig span{display:inline-block;border-bottom:1px solid #777;width:58%;margin-left:6px}
     </style></head><body><div class="sheet">
       <div class="top">
-        <div><div class="org">${this._org('org_name','The Hunger Project — Ghana').toUpperCase()}</div>
-          <div class="addr">${this._org('org_address','PMB CT 7, Cantonments Accra, Ghana')}</div>
-          <div class="mail">email: ${this._org('org_email','thpghana@thp.org')}</div></div>
+        <div><div class="org">${esc(this._org('org_name','The Hunger Project — Ghana').toUpperCase())}</div>
+          <div class="addr">${esc(this._org('org_address','PMB CT 7, Cantonments Accra, Ghana'))}</div>
+          <div class="mail">email: ${esc(this._org('org_email','thpghana@thp.org'))}</div></div>
         <div style="text-align:right">
           <img src="${this._logo}" alt="THP" style="width:74px;height:auto;display:inline-block;margin-bottom:4px">
           <div class="ptitle">PAYSLIP</div>
