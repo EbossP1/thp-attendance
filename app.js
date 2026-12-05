@@ -86,6 +86,31 @@ function getSession(){
 }
 function clearSession(){localStorage.removeItem('thp_session');}
 
+/* ── Trusted clock (review item 30) ──
+   Clock-in and clock-out times used to come from the phone's own clock,
+   so setting the phone back made a late arrival look on time. The web
+   server's clock is read from the Date header of a tiny same-origin
+   request (works on GitHub Pages and Hostinger alike) and used instead.
+   If the server can't be reached the phone time is used, as before. */
+const CLOCK={offsetMs:0,checked:false};
+async function trustedNow(){
+  try{
+    const t0=Date.now();
+    const r=await fetch(location.origin+'/manifest.json?clock='+t0,{method:'HEAD',cache:'no-store'});
+    const t1=Date.now();
+    const d=r.headers.get('Date');
+    const server=d?Date.parse(d):NaN;
+    if(!isNaN(server)){
+      // Date has 1-second precision: aim for the middle of that second
+      CLOCK.offsetMs=Math.round(server+500-(t0+t1)/2);CLOCK.checked=true;
+      return new Date(t1+CLOCK.offsetMs);
+    }
+  }catch(e){}
+  CLOCK.checked=false;CLOCK.offsetMs=0;
+  return new Date();
+}
+const CLOCK_TOLERANCE_MS=5*60000;
+
 const today=()=>fmtD(new Date().toISOString());
 const todayISO=()=>new Date().toISOString().slice(0,10);
 const sameDay=(dateStr)=>{if(!dateStr)return false;const d=new Date(dateStr);return!isNaN(d)&&d.toISOString().slice(0,10)===todayISO();};
@@ -1266,10 +1291,11 @@ class App{
   }
 
   async clockIn(){
-    const now=new Date();
     const p=this._pfx();
     const ciBtn=$(p+'btn-ci');
     if(ciBtn)ciBtn.disabled=true; // Prevent double-tap
+    const now=await trustedNow();
+    this._noteClockGap('clock-in');
     const _bail=(msg,type)=>{if(ciBtn)ciBtn.disabled=false;return toast(msg,type||'err');};
     const workMode=$(p+'work-mode')?.value||'Office';
 
@@ -1283,7 +1309,7 @@ class App{
     if(isWeekend(now))return _bail('Not allowed on weekends.');
     if(isHoliday(now)){const hName=getHolidayName(now);return _bail(`Today is a public holiday${hName?' — '+hName:''}.`,'info');}
     if(this.records.find(r=>r.id===this.user.id&&!r.out))return _bail('Already clocked in');
-    const todayStr=todayISO();
+    const todayStr=now.toISOString().slice(0,10);
     const alreadyToday=this.records.find(r=>r.id===this.user.id&&((r.date||r.in||'').slice(0,10)===todayStr||(r.in&&new Date(r.in).toISOString().slice(0,10)===todayStr)));
     if(alreadyToday)return _bail('Already clocked in today.');
     // Double-check server for duplicates (handles multi-tab / stale cache)
@@ -1342,30 +1368,38 @@ class App{
     $(p+'work-mode').value='Office';
     toast(`✈️ Work trip registered! ${added} day(s) auto-marked as present.`);
   }
-  clockOut(){
+  async clockOut(){
     const rec=this.records.find(r=>r.id===this.user.id&&!r.out);if(!rec)return;
-    const hrs=(new Date()-new Date(rec.in))/3600000;
+    const hrs=((await trustedNow())-new Date(rec.in))/3600000;
     const p=this._pfx();
     if(hrs<this.HOURS)$(p+'early-panel').style.display='block';else this._fin(rec,hrs,'Completed');
   }
   toggleOther(sel){const p=this._pfx();$(p+'other-reason').style.display=sel.value==='Other'?'block':'none';}
-  confirmExit(){
+  async confirmExit(){
     const p=this._pfx();
     const reason=$(p+'exit-reason').value;if(!reason)return toast('Select a reason','err');
     const rec=this.records.find(r=>r.id===this.user.id&&!r.out);if(!rec)return;
-    const hrs=(new Date()-new Date(rec.in))/3600000;
+    const hrs=((await trustedNow())-new Date(rec.in))/3600000;
     this._fin(rec,hrs,'Early Exit ('+($(p+'exit-reason').value==='Other'?($(p+'other-reason').value||'Other'):reason)+')');
     $(p+'early-panel').style.display='none';$(p+'exit-reason').value='';$(p+'other-reason').style.display='none';
   }
   async _fin(rec,hrs,status){
     const p=this._pfx();
-    rec.out=new Date().toISOString();rec.hours=fx(hrs);rec.status=status;
+    const outAt=await trustedNow();this._noteClockGap('clock-out');
+    rec.out=outAt.toISOString();rec.hours=fx(Math.max(0,(outAt-new Date(rec.in))/3600000));rec.status=status;
     /* SERVER FIRST */
     await API.updateRecord(rec);
     this._cacheR();$(p+'btn-co').disabled=true;
     this._sess(false);this._stats();
     if(isManagerRole(this.user.role))this.renderMgrReport();else this.renderStaffLogs();
     toast(status.includes('Early')?'Early exit recorded.':'Shift complete — '+fx(hrs)+' hrs');
+  }
+  /* Record in the audit trail when a phone's clock is far off the server's */
+  _noteClockGap(what){
+    if(!CLOCK.checked||Math.abs(CLOCK.offsetMs)<CLOCK_TOLERANCE_MS)return;
+    const mins=Math.round(CLOCK.offsetMs/60000);
+    this.audit('Phone clock differs from server','Attendance',this.user?.name||'',
+      what+': phone clock is '+Math.abs(mins)+' min '+(mins>0?'behind':'ahead of')+' the server. Server time was used.');
   }
   _sess(on){
     const p=this._pfx();
