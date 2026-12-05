@@ -1265,6 +1265,7 @@ class App{
         hideLoader();
       },100);
       API.updateChips();
+      setTimeout(()=>this._askAdminOperator(),600);
       return toast('Welcome, Administrator! 👋');
     }
 
@@ -4001,11 +4002,44 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
   /* ═══════════════════════════════════════════
      AUDIT TRAIL — records key actions
   ═══════════════════════════════════════════ */
+  /* Review item 37: audit entries are written by the server, which takes the
+     person's ID from their session, so a browser cannot fake "who did it".
+     Until sql/2026-12-review.sql is installed the old browser write is used. */
   async audit(action,category,target,detail){
+    const actorName=this._actorName();
     try{
-      await API._upsert('audit_log',[{id:this._uid('AU'),actor_id:this.user?.id||'',actor_name:this.user?.name||'System',
+      const sess=getSession();
+      if(sess&&this._auditRpc!==false){
+        const r=await API._rpc('app_audit_write',{p_id:sess.id,p_token:sess.token,p_action:action,
+          p_category:category||'General',p_target:target||'',p_detail:detail||'',p_operator:this._adminOperator||''});
+        if(r&&r.success){this._auditRpc=true;return;}
+        if(r===null&&/app_audit_write|function|does not exist|missing/i.test(API.lastError||''))this._auditRpc=false;
+      }
+      await API._upsert('audit_log',[{id:this._uid('AU'),actor_id:this.user?.id||'',actor_name:actorName,
         action,category:category||'General',target:target||'',detail:detail||'',created_at:new Date().toISOString()}]);
     }catch(e){}
+  }
+  /* Item 39 (interim): who is using the shared admin account */
+  _actorName(){
+    const n=this.user?.name||'System';
+    return this.user?.role==='admin'&&this._adminOperator?n+' ('+this._adminOperator+')':n;
+  }
+  async _askAdminOperator(){
+    let who='';
+    try{who=sessionStorage.getItem('thp_admin_operator')||'';}catch(e){}
+    while(!who){
+      who=await askText('Who is using the admin account?','Type your own name. It is added to everything you do in the audit trail, so changes can be traced to a person.',{okLabel:'Continue',required:true,placeholder:'Your full name'});
+      who=(who||'').trim();
+    }
+    this._adminOperator=who;
+    try{sessionStorage.setItem('thp_admin_operator',who);}catch(e){}
+    this.audit('Admin session started','Security','',who);
+    const b=$('ad-operator');if(b)b.textContent='Using admin: '+who;
+  }
+  openAdminAudit(e){
+    const panel=$('m-audit'),host=$('a-priv')?.parentElement;
+    if(panel&&host&&panel.parentElement!==host)host.appendChild(panel);
+    showPanel('m-audit','sb-admin',e);this.renderAudit();
   }
   async renderAudit(){
     const body=$('au-body');if(!body)return;
@@ -4013,6 +4047,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     let rows=await API._get('audit_log','order=created_at.desc&limit=400')||[];
     const cat=$('au-cat')?.value||'',q=($('au-search')?.value||'').trim().toLowerCase();
     if(cat)rows=rows.filter(r=>r.category===cat);
+    if($('au-verified')?.checked)rows=rows.filter(r=>r.verified===true);
     if(q)rows=rows.filter(r=>[r.actor_name,r.action,r.target,r.detail].join(' ').toLowerCase().includes(q));
     this._auditRows=rows;
     if(!rows.length){body.innerHTML='<tr><td colspan="6"><div class="empty"><div class="empty-ico">🛡</div>No activity recorded yet</div></td></tr>';return;}
@@ -4020,7 +4055,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     body.innerHTML=rows.map(r=>{
       const d=new Date(r.created_at);
       return `<tr class="au-row"><td style="white-space:nowrap">${d.toLocaleDateString('en-GB',{day:'2-digit',month:'short'})}<br><span style="font-size:.72rem;color:var(--text3)">${d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</span></td>
-        <td><strong>${esc(r.actor_name||'—')}</strong></td>
+        <td><strong>${esc(r.actor_name||'—')}</strong>${r.verified===true?' <span title="Written by the server" style="color:var(--green)">✔</span>':''}</td>
         <td>${esc(r.action||'')}</td>
         <td><span class="c-flag ${cc[r.category]||'none'}">${esc(r.category||'General')}</span></td>
         <td>${esc(r.target||'—')}</td>
@@ -6429,6 +6464,7 @@ const APP=new App();
         finally{hideLoader();}
       },100);
       API.updateChips();
+      setTimeout(()=>APP._askAdminOperator(),600);
       return;
     }
 
