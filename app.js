@@ -1482,11 +1482,7 @@ class App{
       const mb=$(mobileId);if(mb){mb.textContent=n;mb.classList.toggle('show',show);}
     };
     if(isManagerRole(role)){
-      const uid=this.user.id;
-      const isFinalApprover=uid===COUNTRY_LEADER_ID||this._isActiveDelegate(uid);
-      const pending=isFinalApprover
-        ? this.leave.filter(l=>(l.finalApproverId===COUNTRY_LEADER_ID||l.finalApproverId===uid)&&(l.finalApproverStatus==='Pending'||l.hrStatus==='Pending')&&(l.supervisorStatus==='Approved'||l.supervisorStatus==='N/A')).length
-        : this.leave.filter(l=>l.supervisorId===uid&&l.supervisorStatus==='Pending').length;
+      const pending=this._myLeaveQueue().length;
       setBadge('badge-mgr-leave','mob-badge-mgr-leave',pending);
     }
     if(role==='staff'){
@@ -1825,10 +1821,7 @@ class App{
   renderMgrLeave(){
     const body=$('mgr-leave-body');if(!body)return;
     const uid=this.user.id;
-    const isFinalApprover=uid===COUNTRY_LEADER_ID||this._isActiveDelegate(uid);
-    const items=isFinalApprover
-      ? this.leave.filter(l=>(l.finalApproverId===COUNTRY_LEADER_ID||l.finalApproverId===uid)&&(l.finalApproverStatus==='Pending'||l.hrStatus==='Pending')&&(l.supervisorStatus==='Approved'||l.supervisorStatus==='N/A'))
-      : this.leave.filter(l=>l.supervisorId===uid&&l.supervisorStatus==='Pending');
+    const items=this._myLeaveQueue();
     if(!items.length){body.innerHTML='<tr><td colspan="7"><div class="empty"><div class="empty-ico">🏖</div>No pending requests</div></td></tr>';return;}
     body.innerHTML=items.slice().reverse().map(l=>`<tr>
       <td><strong>${esc(l.name)}</strong><div style="font-size:.68rem;color:var(--text2)">${esc(l.unit)}</div></td>
@@ -1960,10 +1953,32 @@ class App{
     this._dl(csv,'THP_Leave_Register_'+Date.now()+'.csv','text/csv');
   }
 
+  /* ── Leave approval queue (review item 29) ──
+     Which stage, if any, this person decides for a request.
+     - Supervisor stage: they are the named supervisor and it is still pending.
+     - Final stage: they are the Country Leader or the active delegate, and the
+       supervisor has approved (or was skipped).
+     Nobody decides their own request, except the Country Leader's own leave,
+     which has no one above it in the app. */
+  _leaveStageFor(l,uid){
+    if(!l||!uid)return null;
+    if(l.staffId===uid&&uid!==COUNTRY_LEADER_ID)return null;
+    if(l.supervisorId===uid&&l.supervisorStatus==='Pending')return 'supervisor';
+    const isFinal=uid===COUNTRY_LEADER_ID||this._isActiveDelegate(uid);
+    if(isFinal&&(l.finalApproverId===COUNTRY_LEADER_ID||l.finalApproverId===uid)
+      &&(l.finalApproverStatus==='Pending'||l.hrStatus==='Pending')
+      &&(l.supervisorStatus==='Approved'||l.supervisorStatus==='N/A')
+      &&l.status!=='Approved'&&l.status!=='Rejected')return 'final';
+    return null;
+  }
+  _myLeaveQueue(){const uid=this.user?.id;return this.leave.filter(l=>this._leaveStageFor(l,uid));}
+
   openLeaveModal(id){
     const lv=this.leave.find(l=>l.id===id);if(!lv)return;
     const uid=this.user?.id;
-    const isFinalApprover=uid===COUNTRY_LEADER_ID||this._isActiveDelegate(uid);
+    const stageFor=this._leaveStageFor(lv,uid);
+    if(!stageFor){toast(lv.staffId===uid?'You cannot approve your own leave request.':'This request is not waiting on you.','err');return;}
+    const isFinalApprover=stageFor==='final';
     const supName=this.staff[lv.supervisorId]?.name||'—';
     const finalName=this.staff[lv.finalApproverId]?.name||'—';
     const _bs=(s)=>s==='Approved'?'stage-ok':s==='Rejected'?'stage-rej':s==='N/A'?'stage-ok':'stage-pend';
@@ -1992,8 +2007,9 @@ class App{
     const id=$('lm-id').value,note=$('lm-note').value.trim();
     const lv=this.leave.find(l=>l.id===id);if(!lv)return;
     const uid=this.user?.id;
-    const isFinalApprover=uid===COUNTRY_LEADER_ID||this._isActiveDelegate(uid);
-    const stage=isFinalApprover?'final':'supervisor';
+    const stage=this._leaveStageFor(lv,uid);
+    if(!stage){toast(lv.staffId===uid?'You cannot approve your own leave request.':'This request is no longer waiting on you.','err');closeModal('leave-modal');return;}
+    const isFinalApprover=stage==='final';
 
     /* SERVER FIRST */
     const extraEmailData={
@@ -3525,11 +3541,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     try{
       const uid=this.user?.id;if(!uid)return;
       // Team: leave requests waiting on me
-      const isFinal=uid===COUNTRY_LEADER_ID||this._isActiveDelegate(uid);
-      const pending=this.leave.filter(l=>l.status==='Pending'&&(
-        (l.supervisorId===uid&&l.supervisorStatus==='Pending')||
-        (isFinal&&(l.supervisorStatus==='Approved'||l.supervisorStatus==='N/A')&&l.finalApproverStatus==='Pending')
-      )).length;
+      const pending=this._myLeaveQueue().length;
       this._setGrpBadge('badge-team',pending);
       // HR: contracts needing attention + incomplete staff files
 
