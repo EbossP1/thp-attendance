@@ -712,7 +712,7 @@
           <div style="padding:.6rem 1rem;font-size:.76rem;color:var(--text3);line-height:1.6">Retirement date is the date of birth plus the retirement age. In Ghana the compulsory retirement age is 60, and SSNIT allows early pension from 55. Interns and National Service personnel are not listed. Staff with no date of birth are at the bottom: add it under Birthdays or HR Staff Files.</div>
         </div>
         <div style="padding:.6rem 1rem;background:var(--surf2);border-radius:10px;font-size:.78rem;color:var(--text2);line-height:1.6;margin-top:1rem">
-          <strong>💡 Note:</strong> 🔴 = expired or expiring within 30 days, 🟠 = within 60 days, 🟢 = beyond 60 days. Click "Edit" to set or update a staff member's contract dates.
+          <strong>💡 Note:</strong> 🔴 = expired or expiring within 30 days, 🟠 = within 60 days, 🟢 = beyond 60 days. Click "Edit" to set contract dates or to mark a contract as not being renewed. When a contract that is not being renewed has ended, "Close off" deactivates the person with the reason End of contract.
         </div>
       </div>
       <!-- HR Staff Files (m-) -->
@@ -1343,7 +1343,7 @@
           <div style="padding:.6rem 1rem;font-size:.76rem;color:var(--text3);line-height:1.6">Retirement date is the date of birth plus the retirement age. In Ghana the compulsory retirement age is 60, and SSNIT allows early pension from 55. Interns and National Service personnel are not listed. Staff with no date of birth are at the bottom: add it under Birthdays or HR Staff Files.</div>
         </div>
         <div style="padding:.6rem 1rem;background:var(--surf2);border-radius:10px;font-size:.78rem;color:var(--text2);line-height:1.6;margin-top:1rem">
-          <strong>💡 Note:</strong> 🔴 = expired or expiring within 30 days, 🟠 = within 60 days, 🟢 = beyond 60 days. Click "Edit" to set or update a staff member's contract dates.
+          <strong>💡 Note:</strong> 🔴 = expired or expiring within 30 days, 🟠 = within 60 days, 🟢 = beyond 60 days. Click "Edit" to set contract dates or to mark a contract as not being renewed. When a contract that is not being renewed has ended, "Close off" deactivates the person with the reason End of contract.
         </div>
       </div>
       <!-- HR Staff Files (a-) -->
@@ -1518,6 +1518,8 @@
     <div class="field"><label for="cm-start">Contract Start Date</label><input type="date" id="cm-start"></div>
     <div class="field"><label for="cm-end">Contract End Date</label><input type="date" id="cm-end" onchange="APP._cmRetireCheck()"></div>
     <div id="cm-retire" style="font-size:.8rem;color:var(--text2);margin:.2rem 0 .4rem;line-height:1.5"></div>
+    <div class="field"><label for="cm-renew">Will this contract be renewed?</label><select id="cm-renew" class="fi"><option value="">Not decided yet</option><option value="renew">Yes, it will be renewed</option><option value="no">No, it will not be renewed</option></select></div>
+    <div class="field"><label for="cm-renew-note">Note (optional)</label><input type="text" id="cm-renew-note" class="fi" maxlength="200" placeholder="For example: project funding ends"></div>
     <input type="hidden" id="cm-id">
     <div id="cm-msg" style="font-size:.8rem;min-height:16px;margin-top:4px"></div>
     <div class="modal-foot">

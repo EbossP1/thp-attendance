@@ -359,16 +359,16 @@ function askConfirm(title,text,okLabel,opts={}){
    contract or Other, with their last working day and an optional note.
    Resolves {reason,date,note} or null when cancelled. */
 const EXIT_REASONS=['Resigned','Dismissed','Retired','End of contract','Other'];
-function askExit(name){
+function askExit(name,preset={}){
   return new Promise(res=>{
     const ov=document.createElement('div');ov.className='overlay open dlg-overlay';
     ov.setAttribute('role','dialog');ov.setAttribute('aria-modal','true');ov.setAttribute('aria-labelledby','ex-t');
-    const today=new Date().toISOString().slice(0,10);
+    const today=preset.date||new Date().toISOString().slice(0,10);
     const lbl={Resigned:'Resigned',Dismissed:'Dismissed (fired)',Retired:'Retired','End of contract':'End of contract',Other:'Other'};
     ov.innerHTML='<div class="modal dlg"><h3 id="ex-t"></h3>'
       +'<p class="ex-sub"></p>'
       +'<fieldset class="ex-reasons"><legend>Reason for leaving</legend>'
-      +EXIT_REASONS.map((r,i)=>'<label class="ex-opt"><input type="radio" name="ex-r" value="'+r+'"> '+lbl[r]+'</label>').join('')
+      +EXIT_REASONS.map((r,i)=>'<label class="ex-opt"><input type="radio" name="ex-r" value="'+r+'"'+(preset.reason===r?' checked':'')+'> '+lbl[r]+'</label>').join('')
       +'</fieldset>'
       +'<div class="field"><label for="ex-date">Last working day</label><input type="date" id="ex-date" class="fi" value="'+today+'"></div>'
       +'<div class="field"><label for="ex-note">Note (optional)</label><input type="text" id="ex-note" class="fi" maxlength="200" placeholder="For example: notice given on 1 Nov"></div>'
@@ -6185,11 +6185,11 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
   }
 
   /* ── Deactivate instead of delete ── */
-  async toggleStaffActive(id){
+  async toggleStaffActive(id,preset){
     const s=this.staff[id];if(!s)return;
     const isActive=s.active!==false;
     if(isActive){
-      const ex=await askExit(s.name);
+      const ex=await askExit(s.name,preset||{});
       if(!ex)return;
       const reason=ex.reason+(ex.note?' — '+ex.note:'');
       const r=await API._update('staff','id=eq.'+encodeURIComponent(id),
@@ -6198,6 +6198,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       s.active=false;s.exitDate=ex.date;s.exitReason=reason;this._cacheS();
       this.audit('Staff deactivated','Staff',s.name,reason+' · last day '+ex.date);
       toast(s.name+' marked as '+ex.reason.toLowerCase()+' — records kept');
+      this.renderContracts('a-');this.renderContracts('m-');
     } else {
       if(!(await askConfirm('Please confirm','Reactivate '+s.name+'?\n\nThey will be able to sign in and clock in again.')))return;
       const r=await API._update('staff','id=eq.'+encodeURIComponent(id),{active:true,exit_date:null,exit_reason:''});
@@ -6345,13 +6346,15 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
       return new Date(ea)-new Date(eb);
     });
     // Summary counts
-    let red=0,amber=0,green=0,nodate=0;
-    list.forEach(([id,s])=>{const f=this._contractFlag(s.contractEnd);if(f.cls==='red')red++;else if(f.cls==='amber')amber++;else if(f.cls==='green')green++;else nodate++;});
+    let red=0,amber=0,green=0,nodate=0,notRen=0;
+    list.forEach(([id,s])=>{const f=this._contractFlag(s.contractEnd);if(f.cls==='red')red++;else if(f.cls==='amber')amber++;else if(f.cls==='green')green++;else nodate++;
+      if(s.active!==false&&this._renewOf(id)?.d==='no')notRen++;});
     if(summary)summary.innerHTML=
       `<div class="cs-box"><div class="cs-num" style="color:#dc2626">${red}</div><div class="cs-lbl">Expiring / Expired</div></div>`+
       `<div class="cs-box"><div class="cs-num" style="color:#d97706">${amber}</div><div class="cs-lbl">Within 60 Days</div></div>`+
       `<div class="cs-box"><div class="cs-num" style="color:#16a34a">${green}</div><div class="cs-lbl">Active</div></div>`+
-      `<div class="cs-box"><div class="cs-num" style="color:var(--text3)">${nodate}</div><div class="cs-lbl">No Date Set</div></div>`;
+      `<div class="cs-box"><div class="cs-num" style="color:var(--text3)">${nodate}</div><div class="cs-lbl">No Date Set</div></div>`+
+      `<div class="cs-box"><div class="cs-num" style="color:#7c3aed">${notRen}</div><div class="cs-lbl">Not Being Renewed</div></div>`;
     this.renderRetirement(p);
     if(!list.length){body.innerHTML='<tr><td colspan="6"><div class="empty"><div class="empty-ico">📭</div>No staff found</div></td></tr>';return;}
     body.innerHTML=list.map(([id,s])=>{
@@ -6362,8 +6365,8 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
         `<td style="font-size:.8rem">${esc(s.unit||'—')}</td>`+
         `<td style="font-size:.8rem">${start}</td>`+
         `<td style="font-size:.8rem">${end}</td>`+
-        `<td><span class="c-flag ${f.cls}">${esc(f.label)}</span></td>`+
-        `<td><button class="bsm bsm-navy" onclick="APP.openContractModal('${id}')">✏ Edit</button></td></tr>`;
+        `<td>${s.active===false?`<span class="c-flag none">Left${s.exitReason?': '+esc(String(s.exitReason).split(' — ')[0]):''}</span>`:`<span class="c-flag ${f.cls}">${esc(f.label)}</span>`}${(()=>{const rn=s.active!==false&&this._renewOf(id);return rn?(rn.d==='no'?'<br><span class="c-flag renew-no" title="'+esc(rn.note||'')+'">Not being renewed</span>':'<br><span class="c-flag renew-yes">Will be renewed</span>'):'';})()}</td>`+
+        `<td><button class="bsm bsm-navy" onclick="APP.openContractModal('${id}')">✏ Edit</button>${s.active!==false&&this._renewOf(id)?.d==='no'&&f.days!=null&&f.days<=0?`<br><button class="bsm" style="margin-top:.3rem" onclick="APP.endContractNow('${id}')">Close off</button>`:''}</td></tr>`;
     }).join('');
   }
   /* ── Retirement ──
@@ -6372,6 +6375,27 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
      kept in settings (key retirement_age) so HR can change it. Dates of
      birth come from hr_staff_files. Interns and National Service are left
      out. */
+  /* ── Contract renewal decision ──
+     Kept in settings as JSON (key contract_renewal): {staffId:{d,note,by,at}}
+     where d is 'renew' or 'no'. No database change needed. */
+  _renewals(){try{return JSON.parse((this.settings&&this.settings.contract_renewal)||'{}')||{};}catch(e){return{};}}
+  _renewOf(id){return this._renewals()[id]||null;}
+  async _saveRenewal(id,d,note){
+    const all=this._renewals();
+    const prev=all[id]?all[id].d:'';
+    if(d)all[id]={d,note:note||'',by:this.user?.id||'',at:new Date().toISOString().slice(0,10)};else delete all[id];
+    const val=JSON.stringify(all);
+    const r=await API._upsert('settings',[{key:'contract_renewal',value:val,updated_at:new Date().toISOString()}]);
+    if(!r)return false;
+    this.settings=this.settings||{};this.settings.contract_renewal=val;
+    if(prev!==d)this.audit('Contract renewal decision','HR',this.staff[id]?.name||id,(d==='no'?'Not being renewed':d==='renew'?'Will be renewed':'Not decided')+(note?' — '+note:''));
+    return true;
+  }
+  endContractNow(id){
+    const s=this.staff[id];if(!s)return;
+    const end=s.contractEnd?String(s.contractEnd).slice(0,10):'';
+    this.toggleStaffActive(id,{reason:'End of contract',date:end});
+  }
   _retireAge(){const n=parseInt(this.settings&&this.settings.retirement_age,10);return n>=50&&n<=75?n:60;}
   _retireInfo(dob){
     if(!dob)return null;
@@ -6459,6 +6483,9 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     $('cm-end').value=s.contractEnd?String(s.contractEnd).slice(0,10):'';
     $('cm-msg').textContent='';
     if($('cm-retire'))$('cm-retire').textContent='';
+    const rn=this._renewOf(id);
+    if($('cm-renew'))$('cm-renew').value=rn?rn.d:'';
+    if($('cm-renew-note'))$('cm-renew-note').value=rn?rn.note||'':'';
     this._cmRetireCheck();
     $('contract-modal').classList.add('open');
   }
@@ -6470,6 +6497,13 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     if(end&&start&&new Date(end)<new Date(start)){if(msg)msg.innerHTML='<span style="color:var(--red)">End date is before start date.</span>';return;}
     if(msg)msg.innerHTML='<span style="color:var(--teal-ink)">⏳ Saving…</span>';
     const r=await API.updateContract(id,start,end);
+    if(r&&r.success&&$('cm-renew')){
+      const d=$('cm-renew').value,note=($('cm-renew-note')?.value||'').trim();
+      const cur=this._renewOf(id);
+      if((cur?.d||'')!==d||(cur?.note||'')!==note){
+        if(!(await this._saveRenewal(id,d,note))){if(msg)msg.innerHTML='<span style="color:var(--red)">Dates saved, but the renewal decision did not save. Try again.</span>';return;}
+      }
+    }
     if(r&&r.success){
       this.staff[id].contractStart=start;
       this.staff[id].contractEnd=end;
