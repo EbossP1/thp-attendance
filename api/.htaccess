@@ -1,0 +1,17 @@
+# THP data server: every request goes to index.php
+Options -Indexes
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+  RewriteRule ^(lib|storage)(/|$) - [F,L]
+  RewriteRule ^(config|config\.sample|setup|migrate|cron)\.php$ - [F,L]
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteRule ^ index.php [L,QSA]
+</IfModule>
+<FilesMatch "^(config|config\.sample|setup|migrate|cron)\.php$">
+  Require all denied
+</FilesMatch>
+# Never cache data answers
+<IfModule mod_headers.c>
+  Header set Cache-Control "no-store"
+</IfModule>

@@ -454,10 +454,15 @@ function hideLoader(){
    localStorage is a read cache.
 ═══════════════════════════════════════════════ */
 
-/* ── SUPABASE CONFIG — UPDATE THESE ── */
-/* ── SUPABASE CONFIG ── */
+/* ── DATA SERVER CONFIG ──
+   Since the move to Hostinger the data lives in MySQL behind the PHP server in
+   the api/ folder next to this file (same paths Supabase used). Because the
+   address is worked out from the page's own address, the live site
+   (attendance.thpghana.org/api) and the test copy (…/test/api) each talk to
+   their own server with no edits. The key is the old public app key, which
+   the PHP server accepts as the browser key. */
 const SUPABASE={
-  URL:'https://jhpqzkwzxprsnaczkyjq.supabase.co',
+  URL:location.origin+location.pathname.replace(/[^/]*$/,'')+'api',
   KEY:'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpocHF6a3d6eHByc25hY3preWpxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQxOTE4NTMsImV4cCI6MjA4OTc2Nzg1M30.GKJz9EhxGP1wTQBiufLoVLxWOstx-9Z0MPWHxj2c8VM',
 };
 
@@ -483,9 +488,9 @@ const API={
         const body=await r.text();
         let msg=body;
         try{const j=JSON.parse(body);msg=j.message||j.hint||j.details||body;}catch(e){}
-        if(r.status===404||/does not exist/i.test(msg))msg='Database table/column missing — run the pending SQL migration in Supabase. ('+msg+')';
+        if(r.status===404||/does not exist/i.test(msg))msg='Database table/column missing — run the pending database update on the server. ('+msg+')';
         this.lastError=msg;
-        console.warn('Supabase error:',r.status,path,msg);
+        console.warn('Data server error:',r.status,path,msg);
         return null;
       }
       this.lastError='';
@@ -911,13 +916,13 @@ const API={
 
   /* ── Connection status ── */
   updateChips(){
-    const ok=!!SUPABASE.URL&&SUPABASE.URL!=='https://YOUR_PROJECT_ID.supabase.co';
+    const ok=!!SUPABASE.URL;
     ['st-sync-chip','mgr-sync-chip','ad-sync-chip'].forEach(id=>{
       const el=$(id);if(!el)return;
       el.className='sync-pill '+(ok?'live':'no-url');
-      el.textContent=ok?'⬤ Supabase connected':'⬤ Not configured';
+      el.textContent=ok?'⬤ Database connected':'⬤ Not configured';
     });
-    if($('conn-badge')){$('conn-badge').className='badge '+(ok?'b-ok':'b-warn');$('conn-badge').textContent=ok?'✓ Supabase':'⚠ Not Connected';}
+    if($('conn-badge')){$('conn-badge').className='badge '+(ok?'b-ok':'b-warn');$('conn-badge').textContent=ok?'✓ Database':'⚠ Not Connected';}
   },
 
   /* ── GAS URL management (for admin Google Sheets panel) ── */
@@ -932,13 +937,13 @@ const API={
   dismissBanner(){$('setup-banner').style.display='none';localStorage.setItem('thp_banner_dismissed','1');},
 
   async testConnection(){
-    const el=$('sync-result');if(el)el.textContent='Testing Supabase…';
+    const el=$('sync-result');if(el)el.textContent='Testing the database…';
     const r=await this._get('staff','limit=1');
     if(r!==null){
-      if(el)el.innerHTML='<span style="color:var(--green)">✅ Supabase connected! ('+((r||[]).length?'data found':'empty')+')</span>';
-      toast('Supabase connection successful!');
+      if(el)el.innerHTML='<span style="color:var(--green)">✅ Database connected! ('+((r||[]).length?'data found':'empty')+')</span>';
+      toast('Database connection successful!');
     } else {
-      if(el)el.innerHTML='<span style="color:var(--red)">❌ Failed. Check Supabase URL and key in app.js.</span>';
+      if(el)el.innerHTML='<span style="color:var(--red)">❌ Failed. Check that the api folder and its config.php are on the server.</span>';
       toast('Connection failed','err');
     }
   },
