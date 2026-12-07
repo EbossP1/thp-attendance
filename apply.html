@@ -79,7 +79,7 @@ button:disabled{opacity:.55;cursor:not-allowed}
 </div>
 
 <script>
-const SB_URL='https://jhpqzkwzxprsnaczkyjq.supabase.co';
+const SB_URL=location.origin+location.pathname.replace(/[^/]*$/,'')+'api';  // Hostinger data server (was Supabase)
 const SB_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpocHF6a3d6eHByc25hY3preWpxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQxOTE4NTMsImV4cCI6MjA4OTc2Nzg1M30.GKJz9EhxGP1wTQBiufLoVLxWOstx-9Z0MPWHxj2c8VM';
 const GAS_URL='https://script.google.com/macros/s/AKfycbxYjyPS7HHfVCheKSUi-gYm_a02tpxhz4aleReROhkvE8Zv3dFxdkKAJzH16gHcIsD77g/exec';
 const $=id=>document.getElementById(id);

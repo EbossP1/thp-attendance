@@ -2,7 +2,7 @@
 // ⚠ DEPLOY RULE: bump the version number below on EVERY deploy
 // (v2 → v3 → v4 …). That one change makes all installed apps
 // fetch fresh files and reload themselves automatically.
-const CACHE_NAME = 'thp-attendance-v5.2';
+const CACHE_NAME = 'thp-attendance-v5.3';
 const ASSETS = ['/', '/index.html', '/app.js', '/styles.css'];
 
 self.addEventListener('install', event => {
@@ -20,13 +20,15 @@ self.addEventListener('activate', event => {
 });
 
 // Only the app's own files are handled here.
-// Supabase, Apps Script, fonts and CDNs go straight to the network:
+// The data server (api/), Apps Script, fonts and CDNs go straight to the network:
 // caching them slowed every data load and stored staff data and
 // session tokens on the device.
 self.addEventListener('fetch', event => {
   const req = event.request;
   if (req.method !== 'GET') return;
-  if (new URL(req.url).origin !== self.location.origin) return;   // cross-origin → browser handles it
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;                 // cross-origin → browser handles it
+  if (url.pathname.includes('/api/')) return;                      // data server (staff data, tokens): never cache
   if (req.headers.has('range')) return;                            // video streaming (farmers.mp4)
 
   // Network-first with revalidation, cache fallback for offline
