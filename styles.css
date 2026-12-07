@@ -953,3 +953,9 @@ html.big-text[data-theme="dark"]{--text2:#cbd5e1;--text3:#a7b3c6;--border:rgba(2
 .dlg .field{display:block;margin-bottom:.7rem}
 .dlg .field label{display:block;font-size:.78rem;font-weight:600;color:var(--text2);margin-bottom:.3rem}
 .dlg .field .fi{width:100%;box-sizing:border-box}
+
+.c-flag.renew-no{background:rgba(124,58,237,.12);color:#7c3aed;margin-top:.25rem}
+.c-flag.renew-yes{background:rgba(22,163,74,.1);color:#16a34a;margin-top:.25rem}
+#contract-modal .field{display:block;margin-bottom:.7rem}
+#contract-modal .field label{display:block;font-size:.78rem;font-weight:600;color:var(--text2);margin-bottom:.3rem}
+#contract-modal .field input,#contract-modal .field select{width:100%;box-sizing:border-box}
