@@ -18,7 +18,7 @@ function sb_get(string $url, string $key, string $path, bool $wantCount = false)
   $ch = curl_init($url . '/rest/v1/' . $path);
   $hdrs = [];
   curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 120,
-    CURLOPT_HTTPHEADER => array_filter(['apikey: ' . $key, 'Authorization: Bearer ' . $key, 'Accept: application/json', $wantCount ? 'Prefer: count=exact' : null]),
+    CURLOPT_HTTPHEADER => array_filter(['apikey: ' . $key, str_starts_with($key, 'eyJ') ? 'Authorization: Bearer ' . $key : null, 'Accept: application/json', $wantCount ? 'Prefer: count=exact' : null]),
     CURLOPT_HEADERFUNCTION => function ($c, $h) use (&$hdrs) { $p = explode(':', $h, 2); if (count($p) === 2) $hdrs[strtolower(trim($p[0]))] = trim($p[1]); return strlen($h); }]);
   $body = curl_exec($ch);
   $code = curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
