@@ -756,6 +756,33 @@ const API={
     return{success:true};
   },
 
+  /* ── Office breaks ──
+     A break (e.g. Christmas) is saved as one row in the holidays table for
+     each weekday in the range, type 'break', ids '<groupId>_<yyyymmdd>'.
+     Every part of the app that checks isHoliday() (absence, leave days,
+     reports, clock-in) and anything else reading the holidays table then
+     treats those days as days off, with no change to the database. */
+  async saveBreak(brk,skipDates){
+    const pad=n=>String(n).padStart(2,'0');
+    const iso=d=>`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+    const gid='BRK'+Date.now();
+    const rows=[];
+    const end=new Date(brk.end+'T00:00:00');
+    for(let d=new Date(brk.start+'T00:00:00');d<=end;d.setDate(d.getDate()+1)){
+      if(isWeekend(d))continue;
+      const k=iso(d);if(skipDates&&skipDates.has(k))continue;
+      rows.push({id:gid+'_'+k.replace(/-/g,''),name:brk.name,date:k,type:'break',recurring:'no',year:k.slice(0,4)});
+    }
+    if(!rows.length)return{success:true,days:0};
+    const r=await this._upsert('holidays',rows);
+    return r?{success:true,days:rows.length,groupId:gid}:{success:false};
+  },
+  async deleteBreak(groupId){
+    if(!/^BRK\d+$/.test(groupId))return{success:false};
+    await this._delete('holidays','id=like.'+encodeURIComponent(groupId+'_*'));
+    return{success:true};
+  },
+
   /* ── Seed Ghana holidays (client-side, inserts into Supabase) ── */
   async seedGhanaHolidays(year){
     if(!year)year=new Date().getFullYear();
@@ -3225,8 +3252,9 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     // Get all holidays: built-in + admin-managed for this year
     const builtInNames=ghHolidayNames(year);
     const builtInDates=Object.keys(builtInNames);
+    this.renderAdminBreaks();
     const adminHols=(this.holidays||[]).filter(h=>{
-      if(!h.date)return false;
+      if(!h.date||h.type==='break')return false;
       const hYear=parseInt(h.date.slice(0,4));
       return h.recurring==='yes'||hYear===year;
     });
@@ -3276,6 +3304,61 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
         :'<span style="color:var(--text3);font-size:.72rem">System</span>';
       return`<tr style="${rowStyle}"><td style="font-size:.76rem">${dateDisplay}<div style="font-size:.72rem;color:var(--text3)">${dayName}</div></td><td><strong>${esc(r.name)}</strong></td><td>${typeBadge(r.type)}</td><td style="font-size:.72rem;color:var(--text2)">${r.recurring==='yes'?'Every year':year+' only'}</td><td>${actions}</td></tr>`;
     }).join('');
+  }
+
+  /* Office breaks: group the per-day 'break' rows back into date ranges */
+  _breakGroups(){
+    const g={};
+    (this.holidays||[]).forEach(h=>{
+      if(h.type!=='break'||!h.id||!h.date)return;
+      const gid=String(h.id).split('_')[0];
+      const b=g[gid]||(g[gid]={id:gid,name:h.name,start:h.date,end:h.date,days:0});
+      if(h.date<b.start)b.start=h.date;if(h.date>b.end)b.end=h.date;b.days++;
+    });
+    return Object.values(g).sort((a,b)=>a.start.localeCompare(b.start));
+  }
+  renderAdminBreaks(){
+    const body=$('ad-breaks-body');if(!body)return;
+    const year=String(parseInt($('ad-hol-year')?.value)||new Date().getFullYear());
+    const today=new Date().toISOString().slice(0,10);
+    const list=this._breakGroups().filter(b=>b.start.slice(0,4)<=year&&b.end.slice(0,4)>=year);
+    if(!list.length){body.innerHTML='<tr><td colspan="4"><div class="empty"><div class="empty-ico">🎄</div>No office breaks for '+year+'</div></td></tr>';return;}
+    const fd=d=>new Date(d+'T00:00:00').toLocaleDateString('en-GB',{weekday:'short',day:'2-digit',month:'short',year:'numeric'});
+    body.innerHTML=list.map(b=>`<tr style="${b.end<today?'opacity:.6':''}"><td style="font-size:.76rem">${fd(b.start)}<div style="font-size:.72rem;color:var(--text3)">to ${fd(b.end)}</div></td><td><strong>${esc(b.name)}</strong></td><td>${b.days}</td><td><button class="bsm" style="background:rgba(239,68,68,.1);color:#ef4444;border:1px solid rgba(239,68,68,.2)" onclick="APP.removeBreak('${b.id}')" aria-label="Remove break">🗑</button></td></tr>`).join('');
+  }
+  async addBreak(){
+    const name=$('brk-name')?.value.trim(),start=$('brk-start')?.value,end=$('brk-end')?.value;
+    const msg=$('brk-msg');const say=(c,t)=>{if(msg)msg.innerHTML=`<span style="color:var(--${c})">${t}</span>`;};
+    if(!name||!start||!end)return say('red','Enter a name, the first day off and the last day off.');
+    if(end<start)return say('red','The last day off is before the first day off.');
+    if((new Date(end)-new Date(start))/864e5>62)return say('red','A break can be at most two months long.');
+    // Public holidays already inside the range keep their own name
+    const skip=new Set();
+    for(let y=+start.slice(0,4);y<=+end.slice(0,4);y++){getAllHolidayISOs(y,(this.holidays||[]).filter(h=>h.type!=='break')).forEach(d=>skip.add(d));}
+    say('teal-ink','⏳ Saving…');
+    const r=await API.saveBreak({name,start,end},skip);
+    if(!r||!r.success)return say('red',r?.error||'Failed to save.');
+    const hr=await API.getHolidays();
+    if(hr&&hr.holidays){this.holidays=hr.holidays;this._cacheH();}
+    ['brk-name','brk-start','brk-end'].forEach(id=>{if($(id))$(id).value='';});
+    if($('ad-hol-year'))$('ad-hol-year').value=start.slice(0,4);
+    this.renderAdminHolidays();
+    say('green','✓ Break saved: '+r.days+' working day(s) off.');
+    this.audit('Office break added','Admin',name,start+' to '+end+' ('+r.days+' working days)');
+    toast('Break saved!');
+  }
+  async removeBreak(gid){
+    const b=this._breakGroups().find(x=>x.id===gid);if(!b)return;
+    if(!(await askConfirm('Please confirm','Remove the break "'+b.name+'" ('+b.start+' to '+b.end+')? Those days will count as normal working days again.')))return;
+    const r=await API.deleteBreak(gid);
+    if(r&&r.success){
+      const hr=await API.getHolidays();
+      if(hr&&hr.holidays)this.holidays=hr.holidays;
+      else this.holidays=this.holidays.filter(h=>!String(h.id).startsWith(gid+'_'));
+      this._cacheH();this.renderAdminHolidays();
+      this.audit('Office break removed','Admin',b.name,b.start+' to '+b.end);
+      toast('Break removed.');
+    } else toast('Failed to remove','err');
   }
 
   async addHoliday(){
@@ -4305,6 +4388,7 @@ ${forExport?'':`<div class="no-print" style="text-align:center;padding:16px">
     if(has('not clocked','absent','who has not','clock in today','present today')){
       const rec=this.records.filter(r=>fmtD(r.date||r.in)===todayStr);
       const inSet=new Set(rec.map(r=>r.id));
+      if(!has('present today')&&!isWorkingDay(new Date()))return `Today is ${isWeekend(new Date())?'a weekend':(getHolidayName(new Date())||'a holiday')}, so nobody is expected to clock in. ${inSet.size} clocked in for field work.`;
       const missing=list.filter(([i])=>!inSet.has(i)&&!leaveOnDate(this.leave,i,todayISO));
       if(has('present today'))return `${inSet.size} of ${list.length} staff have clocked in today.`;
       if(!missing.length)return 'Everyone has clocked in today (or is on approved leave).';
