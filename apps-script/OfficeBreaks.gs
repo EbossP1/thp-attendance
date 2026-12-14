@@ -1,6 +1,7 @@
 /* ════════════════════════════════════════════════════════════════════
-   OfficeBreaks.gs — pause reminders during an office break, and send a
-   "welcome back" email on the first working day after it.
+   OfficeBreaks.gs — pause reminders during an office break, send staff a
+   short season's greeting on its first day, and a "welcome back" email on
+   the first working day after it.
 
    Breaks are made in the web app: Admin → Holidays → 🎄 Office Breaks.
    Each weekday of a break is a row in the holidays table with type 'break'.
@@ -8,6 +9,8 @@
    How it works: this file wraps the timed reminder jobs. The triggers keep
    calling the same function names, so no trigger needs changing.
      • On a break day the wrapped reminders do nothing.
+     • On the first day of a break, sendMorningClockInReminders sends one
+       short season's greeting ("stay safe") to all active staff.
      • On the first working day after a break, sendMorningClockInReminders
        first sends one welcome-back email to all active staff (once per
        break), then sends the normal clock-in reminders.
@@ -72,24 +75,17 @@ function obBreakJustEnded_() {
   return null;
 }
 
-function sendBreakWelcomeBack_(brk) {
+/* Send one email to all active staff (BCC), once per break and kind. */
+function obMailStaff_(brk, kind, subject, text) {
   var group = String(brk.id).split('_')[0];
   var props = PropertiesService.getScriptProperties();
-  var key = 'break_welcome_' + group;
+  var key = 'break_' + kind + '_' + group;
   if (props.getProperty(key)) return 0;
 
   var staff = obRows_(sbFetch('staff', 'select=id,name,email,active'))
     .filter(function (s) { return s.active !== false && /@/.test(s.email || ''); });
   if (!staff.length) return 0;
 
-  var name = String(brk.name || 'the break');
-  var subject = 'Welcome back from ' + name;
-  var text = 'Hello team,\n\n'
-    + 'Welcome back! We hope you had a restful ' + name + ' and are ready for the days ahead.\n\n'
-    + 'Normal working days start again today, so please remember to clock in when you arrive. '
-    + 'Daily clock-in and leave reminders are running again from today.\n\n'
-    + 'Thank you, and here is to a great season of work together.\n\n'
-    + 'THP-Ghana';
   var html = '<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;color:#1f2937">'
     + text.split('\n\n').map(function (p) {
         return '<p>' + p.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n/g, '<br>') + '</p>';
@@ -109,6 +105,53 @@ function sendBreakWelcomeBack_(brk) {
   return emails.length;
 }
 
+/* First day of a break: a short season's greeting. */
+function sendBreakGreeting_(brk) {
+  var name = String(brk.name || 'the break');
+  var xmas = /christmas|xmas|festive|holiday|year/i.test(name);
+  var subject = xmas ? 'Merry Christmas and a Happy New Year from THP-Ghana' : 'Enjoy ' + name;
+  var back = '';
+  if (brk.lastDay) {
+    back = obShift_(String(brk.lastDay), 1);
+    for (var i = 0; i < 10 && !obIsWorkingDay_(back); i++) back = obShift_(back, 1);
+  }
+  var text = 'Hello team,\n\n'
+    + (xmas
+      ? 'Merry Christmas! Thank you for all your hard work this year. '
+      : 'Thank you for all your hard work. ')
+    + 'The office is now on ' + name + ', so there is no need to clock in and no reminders will be sent.'
+    + (back ? ' We are back at work on ' + Utilities.formatDate(new Date(back + 'T12:00:00Z'), OFFICE_BREAK_TZ, 'EEEE d MMMM') + '.' : '')
+    + '\n\n'
+    + 'Rest well, enjoy the time with your family and friends, and please stay safe, especially on the roads.'
+    + (xmas ? '\n\nWishing you and your loved ones a joyful season and a happy New Year.' : '')
+    + '\n\nTHP-Ghana';
+  return obMailStaff_(brk, 'greeting', subject, text);
+}
+
+/* First working day after a break: welcome back. */
+function sendBreakWelcomeBack_(brk) {
+  var name = String(brk.name || 'the break');
+  var text = 'Hello team,\n\n'
+    + 'Welcome back! We hope you had a restful ' + name + ' and are ready for the days ahead.\n\n'
+    + 'Normal working days start again today, so please remember to clock in when you arrive. '
+    + 'Daily clock-in and leave reminders are running again from today.\n\n'
+    + 'Thank you, and here is to a great season of work together.\n\n'
+    + 'THP-Ghana';
+  return obMailStaff_(brk, 'welcome', 'Welcome back from ' + name, text);
+}
+
+/* The break's first and last weekday off, from its rows. */
+function obBreakSpan_(brk) {
+  var g = String(brk.id).split('_')[0], first = null, last = null;
+  obHolidays_().forEach(function (h) {
+    if (h.type !== 'break' || String(h.id).split('_')[0] !== g) return;
+    var d = String(h.date).slice(0, 10);
+    if (!first || d < first) first = d;
+    if (!last || d > last) last = d;
+  });
+  return { first: first, last: last };
+}
+
 /* Wrap the paused jobs. Triggers call these names, so they get the wrapper. */
 (function () {
   OFFICE_BREAK_PAUSED_JOBS.forEach(function (fn) {
@@ -118,7 +161,19 @@ function sendBreakWelcomeBack_(brk) {
       OB_HOLS_ = null;
       var today = obToday_();
       var brk = obBreakOn_(today);
-      if (brk) { console.log(fn + ': skipped, office break "' + brk.name + '" today'); return; }
+      if (brk) {
+        console.log(fn + ': skipped, office break "' + brk.name + '" today');
+        if (fn === 'sendMorningClockInReminders') {
+          try {
+            var span = obBreakSpan_(brk);
+            if (span.first === today) {
+              brk.lastDay = span.last;
+              console.log('Break greeting sent to ' + sendBreakGreeting_(brk) + ' staff');
+            }
+          } catch (e) { console.error('Break greeting failed: ' + e); }
+        }
+        return;
+      }
       if (fn === 'sendMorningClockInReminders') {
         try {
           var ended = obBreakJustEnded_();
@@ -148,6 +203,8 @@ function testOfficeBreaks() {
   console.log('Today (' + today + '): ' + (obBreakOn_(today) ? 'BREAK, reminders paused' : 'not a break day'));
   console.log('Breaks saved: ' + JSON.stringify(Object.keys(breaks).map(function (k) { return breaks[k]; })));
   var ended = obBreakJustEnded_();
+  var tb = obBreakOn_(today);
+  console.log('Greeting email today: ' + (tb && obBreakSpan_(tb).first === today ? 'yes, for "' + tb.name + '"' : 'no'));
   console.log('Welcome-back email today: ' + (ended ? 'yes, for "' + ended.name + '"' : 'no'));
   console.log('Wrapped jobs: ' + OFFICE_BREAK_PAUSED_JOBS.map(function (f) {
     return f + (globalThis[f] && globalThis[f]._breakAware ? ' ✓' : ' ✗ not wrapped');
