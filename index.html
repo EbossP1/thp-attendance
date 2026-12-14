@@ -1285,6 +1285,24 @@
       <!-- Holidays Management -->
       <div id="a-holidays" class="panel">
         <div class="pg-hdr"><h2>📅 Public Holidays</h2><p>Manage Ghana public holidays and custom office closures</p></div>
+        <!-- Office breaks: a date range when the whole organization is closed -->
+        <div class="tcard" style="margin-bottom:1.3rem">
+          <div class="tcard-hdr">
+            <h4>🎄 Office Breaks</h4>
+            <div class="t-btns"><span style="font-size:.8rem;color:var(--text2)">Whole-organization closures, e.g. the Christmas break</span></div>
+          </div>
+          <div style="padding:1rem 1.3rem;border-bottom:1px solid var(--border)">
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">
+              <div class="field" style="flex:1;min-width:160px;margin:0"><label style="font-size:.72rem" for="brk-name">Break Name</label><input type="text" id="brk-name" placeholder="e.g. Christmas Break"></div>
+              <div class="field" style="min-width:140px;margin:0"><label style="font-size:.72rem" for="brk-start">First day off</label><input type="date" id="brk-start"></div>
+              <div class="field" style="min-width:140px;margin:0"><label style="font-size:.72rem" for="brk-end">Last day off</label><input type="date" id="brk-end"></div>
+              <button class="btn-add" style="margin:0;padding:.55rem 1.2rem;white-space:nowrap" onclick="APP.addBreak()">💾 Save Break</button>
+            </div>
+            <div id="brk-msg" style="font-size:.8rem;margin-top:5px;min-height:16px"></div>
+            <div style="font-size:.74rem;color:var(--text2);line-height:1.5">During a break nobody is marked absent, the days are not taken from anyone's leave, and reports show them as holidays. Staff who still work can clock in as field work, as on a public holiday.</div>
+          </div>
+          <div class="scr"><table><thead><tr><th>First / last working day off</th><th>Break</th><th>Working days off</th><th style="width:70px">Actions</th></tr></thead><tbody id="ad-breaks-body"></tbody></table></div>
+        </div>
         <div class="tcard" style="margin-bottom:1.3rem">
           <div class="tcard-hdr">
             <h4>Holidays for <input type="number" id="ad-hol-year" value="2026" min="2024" max="2035" style="width:72px;display:inline-block;text-align:center;font-weight:600" onchange="APP.renderAdminHolidays()"></h4>
